@@ -413,7 +413,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
                                         children: [
                                           if (tipo == 'imagen' && imageUrl.isNotEmpty)
                                             Positioned.fill(
-                                              // --- CAMBIADO A CACHÉ ---
                                               child: CachedNetworkImage(
                                                 imageUrl: imageUrl, 
                                                 fit: BoxFit.cover, 
@@ -443,7 +442,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
                                               ),
                                             ),
 
-                                          // Indicadores de Interacción
                                           if (urlDestino.isNotEmpty)
                                             Positioned(
                                               top: 10, right: 10,
