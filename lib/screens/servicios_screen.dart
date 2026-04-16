@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:cached_network_image/cached_network_image.dart'; // <-- AGREGADO
+import 'package:cached_network_image/cached_network_image.dart'; 
 
 class ServiciosScreen extends StatelessWidget {
   const ServiciosScreen({super.key});
@@ -32,7 +32,6 @@ class ServiciosScreen extends StatelessWidget {
               maxScale: 4,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(15),
-                // --- CAMBIADO A CACHÉ ---
                 child: CachedNetworkImage(
                   imageUrl: imageUrl, 
                   fit: BoxFit.contain,
