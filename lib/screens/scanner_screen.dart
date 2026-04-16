@@ -275,7 +275,6 @@ class _ScannerScreenState extends State<ScannerScreen> with TickerProviderStateM
                               width: 45, height: 45,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(10),
-                                // --- CAMBIADO A CACHÉ ---
                                 image: DecorationImage(
                                   image: CachedNetworkImageProvider(p.imageUrl.isNotEmpty ? p.imageUrl : 'https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=300'),
                                   fit: BoxFit.cover
@@ -352,7 +351,6 @@ class _ScannerScreenState extends State<ScannerScreen> with TickerProviderStateM
                       width: 90, height: 90,
                       decoration: BoxDecoration(color: Colors.grey[50], borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.grey[200]!)),
                       clipBehavior: Clip.hardEdge,
-                      // --- CAMBIADO A CACHÉ ---
                       child: p.imageUrl.isNotEmpty ? CachedNetworkImage(
                         imageUrl: p.imageUrl,
                         fit: BoxFit.cover,
@@ -411,7 +409,6 @@ class _ScannerScreenState extends State<ScannerScreen> with TickerProviderStateM
                   ),
                 ),
                 
-                // --- BOTONES RÁPIDOS LIGADOS AL PRODUCTO EN EL ESCÁNER ---
                 const SizedBox(height: 20),
                 const Center(child: Text('Agregar rápido:', style: TextStyle(color: Colors.grey, fontSize: 12, fontWeight: FontWeight.bold))),
                 const SizedBox(height: 10),
@@ -538,7 +535,7 @@ class _ScannerScreenState extends State<ScannerScreen> with TickerProviderStateM
                           'revisado': false
                         });
                         
-                        if (!context.mounted) return; // <-- Escudo de seguridad añadido
+                        if (!context.mounted) return; 
                         
                         Navigator.pop(context);
                         _mostrarMensaje('¡Gracias por tu aporte a la cooperativa!', icono: Icons.favorite_rounded);

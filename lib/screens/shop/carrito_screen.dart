@@ -564,7 +564,6 @@ class _CarritoScreenState extends State<CarritoScreen> {
                   children: [
                     Text('Bs. ${_totalBolivares.toStringAsFixed(2)}', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: _colorPrimario, height: 1)),
                     const SizedBox(height: 4),
-                    // TOTAL EN DOLARES RECALCADO
                     if (!_cargandoTasa)
                       Text('Ref. \$${_totalDolares.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey)),
                   ],

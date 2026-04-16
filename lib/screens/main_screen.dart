@@ -1,9 +1,7 @@
-// lib/screens/main_screen.dart
-
 import 'package:flutter/material.dart';
-import 'shop/catalogo_screen.dart'; // Tu tienda actual
-import 'servicios_screen.dart'; // El nuevo módulo
-import 'nosotros_screen.dart'; // El nuevo módulo
+import 'shop/catalogo_screen.dart';
+import 'servicios_screen.dart'; 
+import 'nosotros_screen.dart'; 
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -15,7 +13,6 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _indiceActual = 0;
 
-  // Las tres pantallas que componen la app
   final List<Widget> _pantallas = [
     const CatalogoScreen(),
     const ServiciosScreen(),
@@ -25,7 +22,6 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // IndexedStack mantiene el estado de las pantallas (si buscas algo en la tienda, no se borra al ir a Servicios)
       body: IndexedStack(
         index: _indiceActual,
         children: _pantallas,

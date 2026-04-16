@@ -1,5 +1,3 @@
-// lib/screens/servicios_screen.dart
-
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -105,9 +103,7 @@ class ServiciosScreen extends StatelessWidget {
                   child: Stack(
                     alignment: Alignment.bottomLeft,
                     children: [
-                      // FONDO (IMAGEN O COLOR SÓLIDO)
                       if (tipo == 'imagen' && imageUrl.isNotEmpty)
-                        // --- CAMBIADO A CACHÉ ---
                         CachedNetworkImage(
                           imageUrl: imageUrl,
                           height: 250,
@@ -121,7 +117,6 @@ class ServiciosScreen extends StatelessWidget {
                       else if (tipo == 'texto')
                         Container(height: 200, width: double.infinity, color: colorFondo),
 
-                      // DEGRADADO SI ES IMAGEN PARA LEER EL TEXTO
                       if (tipo == 'imagen')
                         Container(
                           height: 250,
@@ -145,7 +140,6 @@ class ServiciosScreen extends StatelessWidget {
                         ),
                       ),
 
-                      // INDICADORES DE INTERACCIÓN (Arriba a la derecha)
                       if (urlDestino.isNotEmpty)
                         Positioned(
                           top: 15, right: 15,

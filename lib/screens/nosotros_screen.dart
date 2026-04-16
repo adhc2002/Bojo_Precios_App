@@ -81,7 +81,6 @@ class NosotrosScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // IMAGEN SEGURA Y PERMANENTE
             Image.network('https://images.unsplash.com/photo-1595841696677-6489ff3f8cd1?q=80&w=800&auto=format&fit=crop', height: 220, fit: BoxFit.cover),
             Padding(
               padding: const EdgeInsets.all(24.0),

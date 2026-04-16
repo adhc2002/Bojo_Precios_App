@@ -1,12 +1,10 @@
-// lib/screens/welcome_screen.dart
-
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart'; 
-import 'package:cached_network_image/cached_network_image.dart'; // <-- AGREGADO
+import 'package:cached_network_image/cached_network_image.dart'; 
 import 'shop/catalogo_screen.dart';
 import 'scanner_screen.dart'; 
 
@@ -98,7 +96,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
               maxScale: 4,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(15),
-                // --- CAMBIADO A CACHÉ ---
                 child: CachedNetworkImage(
                   imageUrl: imageUrl, 
                   fit: BoxFit.contain,
@@ -241,7 +238,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
                   builder: (context, child) {
                     return Transform.scale(
                       scale: 1.0 + (_bgController.value * 0.1), 
-                      // --- CAMBIADO A CACHÉ ---
                       child: CachedNetworkImage(
                         imageUrl: fondoUrl, 
                         fit: BoxFit.cover,

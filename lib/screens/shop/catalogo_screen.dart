@@ -1,12 +1,10 @@
-// lib/screens/shop/catalogo_screen.dart
-
 import 'dart:async';
 import 'dart:convert'; 
 import 'package:http/http.dart' as http; 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:cached_network_image/cached_network_image.dart'; // <-- AGREGADO
+import 'package:cached_network_image/cached_network_image.dart'; 
 import '../../models/producto.dart'; 
 import '../scanner_screen.dart';
 import 'package:flutter/cupertino.dart';
@@ -714,7 +712,6 @@ class _CardProducto extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // --- CAMBIADO A CACHÉ ---
                   CachedNetworkImage(
                     imageUrl: producto.imageUrl.isNotEmpty ? producto.imageUrl : _getPlaceholder(producto.nombre),
                     fit: BoxFit.cover,
