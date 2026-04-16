@@ -7,7 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart'; 
 import 'package:http/http.dart' as http;
-import 'package:cached_network_image/cached_network_image.dart'; // <-- AGREGADO
+import 'package:cached_network_image/cached_network_image.dart'; 
 import '../../models/producto.dart';
 import 'shop/carrito_screen.dart'; 
 
@@ -141,7 +141,6 @@ class _ScannerScreenState extends State<ScannerScreen> with TickerProviderStateM
         return;
       }
 
-      // --- ESCUDO ANTI-SPAM DE REPORTES ---
       var queryReporte = await FirebaseFirestore.instance.collection('reportes_codigos').where('codigo', isEqualTo: codigoLeido).limit(1).get();
       
       if (queryReporte.docs.isNotEmpty) {
