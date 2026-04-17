@@ -41,6 +41,7 @@ Este proyecto fue diseñado con un enfoque principal en la **resolución del pro
    flutter run
 
 ## 🔐 Configuración de Base de Datos (Para Revisión)
+
 Por motivos de seguridad, los archivos de configuración de Firebase (`google-services.json` y `firebase_options.dart`) han sido excluidos de este repositorio.
 
 Para compilar y probar la aplicación localmente:
