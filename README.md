@@ -36,3 +36,6 @@ Este proyecto fue diseñado con un enfoque principal en la **resolución del pro
 3. Ejecuta el comando para instalar las dependencias:
    ```bash
    flutter pub get
+4.Conecta tu dispositivo o emulador y ejecuta:
+   ```Bash
+   flutter run   
