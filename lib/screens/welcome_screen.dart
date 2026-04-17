@@ -181,7 +181,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> with SingleTickerProvider
   String _obtenerFondoPorHora(Map<String, dynamic>? fondosFirebase) {
     final hora = DateTime.now().hour;
     String urlManana = 'https://images.unsplash.com/photo-1500382017468-9049fed747ef?q=80&w=800'; 
-    String urlTarde = 'https://images.unsplash.com/photo-1595434091143-b375ace5d468?q=80&w=800';
+    String urlTarde = 'https://images.unsplash.com/photo-1503803548695-c2a7b4a5b875?q=80&w=870';
     String urlNoche = 'https://images.unsplash.com/photo-1472214103451-9374bd1c798e?q=80&w=800';
 
     if (fondosFirebase != null) {
