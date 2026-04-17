@@ -38,4 +38,16 @@ Este proyecto fue diseñado con un enfoque principal en la **resolución del pro
    flutter pub get
 4.Conecta tu dispositivo o emulador y ejecuta:
    ```Bash
-   flutter run   
+   flutter run
+
+## 🔐 Configuración de Base de Datos (Para Revisión)
+Por motivos de seguridad, los archivos de configuración de Firebase (`google-services.json` y `firebase_options.dart`) han sido excluidos de este repositorio.
+
+Para compilar y probar la aplicación localmente:
+1. Crea un nuevo proyecto de prueba en [Firebase Console](https://console.firebase.google.com/).
+2. Habilita **Cloud Firestore**.
+3. Registra una aplicación Android/iOS y descarga tu propio archivo `google-services.json`.
+4. Colócalo en la ruta `android/app/`.
+5. (Opcional) Crea una colección llamada `productos` con un documento de prueba para ver el catálogo en acción.
+
+
