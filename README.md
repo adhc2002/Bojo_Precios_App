@@ -37,8 +37,8 @@ Este proyecto fue diseñado con un enfoque principal en la **resolución del pro
    ```bash
    flutter pub get
 4.Conecta tu dispositivo o emulador y ejecuta:
-   ```Bash
-   flutter run```
+   ```Bash`
+   flutter run
 
 ## 🔐 Configuración de Base de Datos (Para Revisión)
 
