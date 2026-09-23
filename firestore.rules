@@ -1,0 +1,328 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ════════════════════════════════════════════════════════════════
+    // FUNCIONES AUXILIARES
+    // ════════════════════════════════════════════════════════════════
+
+    // ¿Hay usuario autenticado?
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    // ¿El documento del usuario coincide con su UID?
+    function isOwner(userId) {
+      return isAuth() && request.auth.uid == userId;
+    }
+
+    // ¿El usuario es socio (doc de asociados con campo rol)?
+    function isSocio() {
+      return isAuth() && exists(/databases/$(database)/documents/asociados/$(request.auth.uid));
+    }
+
+    // ¿El socio tiene un rol específico?
+    function hasRole(role) {
+      return isAuth() && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.rol == role;
+    }
+
+    // ¿El socio está activo?
+    function isActiveSocio() {
+      return isAuth()
+        && exists(/databases/$(database)/documents/asociados/$(request.auth.uid))
+        && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.activo == true;
+    }
+
+    // ¿El usuario es admin? (socio con rol 'admin')
+    function isAdmin() {
+      return hasRole('admin');
+    }
+
+    // ¿Es el socio dueño de la caja?
+    function isCajaOwner(cajaId) {
+      return isAuth()
+        && exists(/databases/$(database)/documents/cajas_abiertas/$(cajaId))
+        && get(/databases/$(database)/documents/cajas_abiertas/$(cajaId)).data.socio_id == request.auth.uid;
+    }
+
+    // ════════════════════════════════════════════════════════════════
+    // FASE 1 — COLECCIONES CRÍTICAS
+    // ════════════════════════════════════════════════════════════════
+
+    // ── PEDIDOS ───────────────────────────────────────────────────
+    // Lectura: dueño del pedido (cedula), socio asignado, o admin
+    // Escritura: cliente crea, socio/admin cambia estado
+    match /pedidos/{pedidoId} {
+      allow read: if isAuth() && (
+        // El cliente que hizo el pedido
+        resource.data.cliente_cedula == request.auth.uid
+        // Socio asignado al pedido
+        || resource.data.socio_id == request.auth.uid
+        // Repartidor asignado
+        || resource.data.repartidor_id == request.auth.uid
+        // Admin puede ver todo
+        || isAdmin()
+        // El socio dueño de la caja que procesa
+        || resource.data.socio_id == request.auth.uid
+      );
+
+      allow create: if isAuth() && (
+        // El cliente crea su propio pedido
+        request.resource.data.cliente_cedula == request.auth.uid
+        // Socio crea pedido
+        || isActiveSocio()
+      );
+
+      allow update: if isAuth() && (
+        // Socio asignado puede cambiar estado
+        resource.data.socio_id == request.auth.uid
+        // Repartidor asignado puede cambiar estado
+        || resource.data.repartidor_id == request.auth.uid
+        // Cualquier socio activo puede verificar pagos y gestionar pedidos
+        || isActiveSocio()
+        // Admin puede cambiar cualquier cosa
+        || isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── CLIENTES_APP ─────────────────────────────────────────────
+    // Lectura: el propio cliente, o admin
+    // Escritura: cliente crea/actualiza su perfil, admin puede gestionar
+    match /clientes_app/{cedula} {
+      allow read: if isAuth() && (
+        // El propio cliente lee su perfil
+        request.auth.uid == cedula
+        // Buscar por uid_firebase (para login Google)
+        || resource.data.uid_firebase == request.auth.uid
+        // Admin puede leer todos
+        || isAdmin()
+        // Socio puede leer para verificar pedidos
+        || isActiveSocio()
+      );
+
+      allow create: if isAuth() && (
+        // Crear su propio perfil (registro)
+        request.auth.uid == cedula
+        // Admin puede crear
+        || isAdmin()
+      );
+
+      allow update: if isAuth() && (
+        // Actualizar su propio perfil
+        request.auth.uid == cedula
+        // Admin puede actualizar cualquier cliente
+        || isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── ASOCIADOS (Socios) ───────────────────────────────────────
+    // Solo admin puede gestionar. Los socios leen su propio perfil.
+    match /asociados/{asociadoId} {
+      allow read: if isAuth() && (
+        // El propio socio lee su perfil
+        request.auth.uid == asociadoId
+        // Cualquier socio autenticado puede leer (para checkout)
+        || isActiveSocio()
+        // Admin lee todo
+        || isAdmin()
+      );
+
+      allow write: if isAdmin();
+    }
+
+    // ── CAJAS_ABIERTAS ──────────────────────────────────────────
+    // Socio abre/cierra su caja. Admin ve todo.
+    match /cajas_abiertas/{cajaId} {
+      allow read: if isAuth() && (
+        // El socio dueño de la caja
+        isCajaOwner(cajaId)
+        // Cliente puede ver cajas abiertas (para checkout)
+        || isAuth()
+        // Admin ve todo
+        || isAdmin()
+      );
+
+      allow create: if isActiveSocio();
+
+      allow update: if isAuth() && (
+        // Socio dueño puede cerrar su caja
+        isCajaOwner(cajaId)
+        // Admin puede cerrar cualquier caja
+        || isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── CONFIGURACION ────────────────────────────────────────────
+    // Solo lectura para clientes, escritura solo admin
+    match /configuracion/{configId} {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+
+    // ── CONFIGURACION_APP ────────────────────────────────────────
+    // Lectura para todos autenticados, escritura solo admin
+    match /configuracion_app/{configId} {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+
+    // ════════════════════════════════════════════════════════════════
+    // FASE 2 — COLECCIONES OPERATIVAS
+    // ════════════════════════════════════════════════════════════════
+
+    // ── PRODUCTOS ────────────────────────────────────────────────
+    // Lectura: todos autenticados. Escritura: solo admin/socio inventario.
+    match /productos/{productoId} {
+      allow read: if isAuth();
+      allow create: if isAdmin() || hasRole('inventario');
+      allow update: if isAdmin() || hasRole('inventario');
+      allow delete: if isAdmin();
+    }
+
+    // ── NOTIFICACIONES ───────────────────────────────────────────
+    // Lectura: dueño de la notificación. Escritura: sistema (admin/socio).
+    match /notificaciones/{notifId} {
+      allow read: if isAuth() && (
+        resource.data.usuario_id == request.auth.uid
+        || isAdmin()
+      );
+
+      allow create: if isActiveSocio() || isAdmin();
+
+      allow update: if isAuth() && (
+        // Marcar como leída
+        resource.data.usuario_id == request.auth.uid
+        || isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── DISPOSITIVOS ─────────────────────────────────────────────
+    // Lectura: admin. Escritura: cualquier autenticado registra su dispositivo.
+    match /dispositivos/{deviceId} {
+      allow read: if isAdmin();
+      allow create: if isAuth();
+      allow update: if isAuth() && resource.data.usuario_id == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // ── DELIVERY_ZONAS ───────────────────────────────────────────
+    // Lectura: todos. Escritura: solo admin.
+    match /delivery_zonas/{zonaId} {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+
+    // ── AUDITORIA_REPORTES ───────────────────────────────────────
+    // Lectura: socio o admin. Escritura: socio crea reportes.
+    match /auditoria_reportes/{reporteId} {
+      allow read: if isActiveSocio() || isAdmin();
+      allow create: if isActiveSocio();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── AUDITORIA_TEMPORAL ───────────────────────────────────────
+    // Solo socios con rol inventario y admin
+    match /auditoria_temporal/{docId} {
+      allow read: if (hasRole('inventario') || isAdmin());
+      allow write: if (hasRole('inventario') || isAdmin());
+    }
+
+    // ════════════════════════════════════════════════════════════════
+    // FASE 3 — COLECCIONES DE BAJO RIESGO
+    // ════════════════════════════════════════════════════════════════
+
+    // ── COMENTARIOS_CLIENTES ─────────────────────────────────────
+    match /comentarios_clientes/{comentarioId} {
+      allow read: if isAdmin();
+      allow create: if isAuth();
+      allow delete: if isAdmin();
+    }
+
+    // ── REPORTES_CODIGOS ─────────────────────────────────────────
+    match /reportes_codigos/{reporteId} {
+      allow read: if isAuth();
+      allow create: if isAuth();
+      allow delete: if isAdmin();
+    }
+
+    // ── WEB_VISITAS ──────────────────────────────────────────────
+    match /web_visitas/{visitaId} {
+      allow read: if isAdmin();
+      allow create: if true;  // Anónimo puede registrar visita
+      allow update: if true;  // Actualizar tiempo de visita
+      allow delete: if isAdmin();
+    }
+
+    // ── SUGERENCIAS ──────────────────────────────────────────────
+    match /sugerencias/{sugerenciaId} {
+      allow read: if isAdmin();
+      allow create: if isAuth();
+      allow delete: if isAdmin();
+    }
+
+    // ── HISTORIAL_ACTUALIZACIONES ────────────────────────────────
+    match /historial_actualizaciones/{histId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin();
+    }
+
+    // ── HISTORIAL_AVISOS ─────────────────────────────────────────
+    match /historial_avisos/{avisoId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin();
+    }
+
+    // ── HISTORIAL_FINANCIERO ─────────────────────────────────────
+    match /historial_financiero/{finId} {
+      allow read: if (hasRole('caja') || isAdmin());
+      allow create: if (hasRole('caja') || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // ── OPERADORES (Delivery) ────────────────────────────────────
+    match /operadores/{opId} {
+      allow read: if isActiveSocio() || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // ── CIERRES_INVENTARIO ───────────────────────────────────────
+    match /cierres_inventario/{cierreId} {
+      allow read: if (hasRole('inventario') || isAdmin());
+      allow write: if (hasRole('inventario') || isAdmin());
+    }
+
+    // ── CONFIGURACION_INVENTARIO ─────────────────────────────────
+    match /configuracion_inventario/{sedeId} {
+      allow read: if (hasRole('inventario') || isAdmin());
+      allow write: if (hasRole('inventario') || isAdmin());
+
+      // Subcollection: ubicaciones
+      match /ubicaciones/{ubicacionId} {
+        allow read: if (hasRole('inventario') || isAdmin());
+        allow write: if (hasRole('inventario') || isAdmin());
+      }
+
+      // Subcollection: maestro
+      match /maestro/{docId} {
+        allow read: if (hasRole('inventario') || isAdmin());
+        allow write: if (hasRole('inventario') || isAdmin());
+      }
+    }
+
+    // ════════════════════════════════════════════════════════════════
+    // CATCH-ALL: Denegar todo lo no especificado
+    // ════════════════════════════════════════════════════════════════
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

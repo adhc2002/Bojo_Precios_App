@@ -37,11 +37,12 @@ Este proyecto fue diseñado con un enfoque principal en la **resolución del pro
    ```bash
    flutter pub get
 4.Conecta tu dispositivo o emulador y ejecuta:
-   ```Bash```
+   ```Bash
    flutter run
 
-## 🔐 Configuración de Base de Datos (Para Revisión)
 
+
+## 🔐 Configuración de Base de Datos (Para Revisión)
 Por motivos de seguridad, los archivos de configuración de Firebase (`google-services.json` y `firebase_options.dart`) han sido excluidos de este repositorio.
 
 Para compilar y probar la aplicación localmente:

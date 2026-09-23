@@ -1,1 +1,82 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"productores-bojo","appId":"1:617245435317:android:3086d50f68a554c8cba5fc","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"productores-bojo","configurations":{"android":"1:617245435317:android:3086d50f68a554c8cba5fc","ios":"1:617245435317:ios:e4b8d94693a2074ccba5fc","macos":"1:617245435317:ios:e4b8d94693a2074ccba5fc","web":"1:617245435317:web:3717f4bf4d7c24c3cba5fc","windows":"1:617245435317:web:cc81053db3181faacba5fc"}}}}}}
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    }
+  ],
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "productores-bojo",
+          "appId": "1:617245435317:android:3086d50f68a554c8cba5fc",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "productores-bojo",
+          "configurations": {
+            "android": "1:617245435317:android:3086d50f68a554c8cba5fc",
+            "ios": "1:617245435317:ios:e4b8d94693a2074ccba5fc",
+            "macos": "1:617245435317:ios:e4b8d94693a2074ccba5fc",
+            "web": "1:617245435317:web:3717f4bf4d7c24c3cba5fc",
+            "windows": "1:617245435317:web:cc81053db3181faacba5fc"
+          }
+        }
+      }
+    }
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "**/*.html",
+        "headers": [
+          { "key": "Content-Type", "value": "text/html; charset=utf-8" }
+        ]
+      },
+      {
+        "source": "**/*.js",
+        "headers": [
+          { "key": "Content-Type", "value": "application/javascript; charset=utf-8" }
+        ]
+      },
+      {
+        "source": "**/*.json",
+        "headers": [
+          { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+        ]
+      },
+      {
+        "source": "**/*.css",
+        "headers": [
+          { "key": "Content-Type", "value": "text/css; charset=utf-8" }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

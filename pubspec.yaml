@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 3.8.3+3
 
 environment:
   sdk: ^3.10.4
@@ -47,6 +47,22 @@ dependencies:
   flutter_animate: ^4.5.2
   google_fonts: ^8.0.2
   cached_network_image: ^3.4.1
+  firebase_messaging: ^16.2.0
+  firebase_auth: ^6.6.1
+
+  device_info_plus: ^12.4.0
+  package_info_plus: ^9.0.1
+  dio: ^5.4.0
+  open_filex: ^4.3.2
+  permission_handler: ^11.3.0
+  google_generative_ai: ^0.4.7
+  rive: 0.13.1
+  geolocator: ^14.0.2
+  crypto: ^3.0.7
+  flutter_local_notifications: ^22.3.0
+  intl: ^0.20.3
+  google_sign_in: ^7.2.0
+  
 
 dev_dependencies:
   flutter_test:
@@ -73,6 +89,7 @@ flutter:
 
   assets:
     - assets/images/huacal.png
+    - assets/campesinito.riv
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
@@ -107,6 +124,11 @@ flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
   image_path: "assets/icono_app.png"
+  web:
+    generate: true
+    image_path: "assets/images/huacal.png"
+    background_color: "#0F172A" 
+    theme_color: "#2E7D32"
   
   # --- TRUCO PRO PARA TU PNG SIN FONDO ---
   # Android y iOS odian las transparencias en los iconos (te ponen un fondo negro feo).
