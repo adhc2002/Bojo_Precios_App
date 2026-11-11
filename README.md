@@ -2,7 +2,14 @@
 
 Aplicación móvil en **Flutter** para la Asociación Civil Agro Servicios Unión de Productores Bojó (Sanare, Estado Lara). Permite escanear productos, ver precios en tiempo real y armar el carrito antes de llegar a la caja.
 
-**Versión actual:** 3.8.3+3
+**Versión actual:** 3.9.6+10
+
+> **Repositorios hermanos:** este proyecto depende de [`bojo_mapa`](https://github.com/adhc2002/bojo_mapa) por ruta (`../bojo_mapa`). Clónalos juntos en la misma carpeta:
+> ```bash
+> git clone git@github.com:adhc2002/Bojo_Precios_App.git
+> git clone git@github.com:adhc2002/bojo_mapa.git
+> ```
+> El panel administrativo vive en [`Admin_Bojo_Precios`](https://github.com/adhc2002/Admin_Bojo_Precios).
 
 ## 🚀 Características Principales
 
@@ -68,19 +75,53 @@ Por seguridad, `google-services.json` y `firebase_options.dart` están excluidos
 3. Registra la app y coloca tu `google-services.json` en `android/app/`.
 4. Colecciones usadas: `productos`, `configuracion/sistema`, `configuracion_app/banner_emergente`, `configuracion_app/principal`, `pedidos`, `cajas_abiertas`, `asociados`, `reportes_codigos`.
 
+## 🧱 Backend (Cloud Functions)
+
+Código en `functions/index.js`, región `us-central1`, runtime Node 22. Se despliega con:
+
+```bash
+firebase deploy --only functions --project productores-bojo
+```
+
+| Función | Uso |
+|---|---|
+| `iniciarSesionCliente` / `registrarCliente` | Alta y acceso del cliente |
+| `iniciarSesionSocio` | Acceso del asociado con cédula + PIN |
+| `definirPinAsociado` | El admin define/restablece el PIN (hash scrypt, solo admin activo) |
+| `migrarCredencialesAsociados` | Migra PIN en texto claro a `asociado_credenciales` |
+| `consultarDisponibilidadDelivery` | Disponibilidad de reparto para el checkout |
+| `consultarDeliveriesDisponibles` | Lista de deliveries para el asociado |
+| `marcarDeliveryDisponibleTrasEntrega` | Devuelve el delivery a disponible al cerrar la entrega |
+
+**Reglas de Firestore:** `asociado_credenciales` e `intentos_login_socios` son `allow read, write: if false` (solo Admin SDK). El acceso del cliente a sus pedidos se resuelve con `esClienteVinculado(cédula)`, porque con Google Sign-In el `request.auth.uid` es el UID de Google y no la cédula.
+
 ## 📦 Actualización OTA (desde admin)
 
 En **Centro de Mando OTA** (bojo_admin):
 - `activo`: ON
 - `es_actualizacion`: ON
-- `version_requerida`: `3.8.3` (mayor que la del usuario, p. ej. 3.8.1)
+- `version_requerida`: `3.9.6` (mayor que la del usuario, p. ej. 3.9.5)
 - `apk_url`: URL directa del APK
 - `obligatorio`: opcional (bloquea el uso hasta actualizar)
+
+Los APK se publican en Firebase Storage y se ignoran en git (`releases/` en `.gitignore`).
 
 ## 📋 Historial de mejoras
 
 | Fecha | Mejora |
 |---|---|
+| 2026-11 | Cloud Functions: 8 invocables nuevos y runtime Node 20 → 22 |
+| 2026-11 | `firestore.rules` endurecidas: `esClienteVinculado`, credenciales de socios bloqueadas |
+| 2026-11 | Cabeceras de seguridad en Hosting (CSP, `X-Frame-Options`, `nosniff`, `Permissions-Policy`) |
+| 2026-11 | Login de cliente con Google y PIN de socios con scrypt (`definirPinAsociado`) |
+| 2026-11 | Validación de cliente y contraseña en helpers + `test/cliente_validation_test.dart` |
+| 2026-11 | Perfil de cliente: foto de perfil por Cloudinary y selector de ubicación en mapa |
+| 2026-11 | Punto de entrega en el mapa comunitario (`bojo_mapa`) con clave de Google Maps en Manifest |
+| 2026-10 | Checkout: flete por zona, conteo de bultos y errores traducidos a mensajes accionables |
+| 2026-10 | `InventarioService` versionado: sirve caché sin releer `productos` si el catálogo no cambió |
+| 2026-10 | Catálogo: caché de Firestore con reintento de red independiente (no aborta la carga) |
+| 2026-10 | Selector de presentaciones en tarjetas del catálogo |
+| 2026-10 | Hero de novedades sin duplicado (primer anuncio solo en el Hero) |
 | 2026-09 | Normalización WhatsApp `+58`; helper compartido en 5 pantallas |
 | 2026-09 | OTA en vivo + botón Descargar fijo + diálogo APK iOS + cooldown banner web |
 | 2026-09 | Escáner: seguro de procesado, chip de estado, fallback de inventario |

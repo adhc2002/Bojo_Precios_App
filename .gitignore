@@ -48,6 +48,9 @@ lib/firebase_options.dart
 # ZIP files
 **/*.zip
 
+# Artefactos de release (APK ya publicados en Firebase Storage para el OTA)
+releases/
+
 # Logs
 logs/
 *.log

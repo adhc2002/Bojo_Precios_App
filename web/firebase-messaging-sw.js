@@ -29,7 +29,7 @@ messaging.onBackgroundMessage((payload) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = event.notification.data?.pedido_id
-    ? '/#/pedido/${event.notification.data.pedido_id}'
+    ? `/#/pedido/${event.notification.data.pedido_id}`
     : '/';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
