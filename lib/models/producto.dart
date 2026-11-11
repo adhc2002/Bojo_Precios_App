@@ -12,6 +12,7 @@ class Producto {
   final bool enExistencia;
   final bool seVendePorPeso;
   final List<String> codigosAdicionales;
+  final List<Map<String, dynamic>> presentacionesCatalogo;
   final List<Map<String, dynamic>> unidadesAlternas;
   final double stockVisible; // 🚀 NUEVO
   final double? paso; // Incremento configurable (ej: 0.25, 0.5, 1)
@@ -26,6 +27,7 @@ class Producto {
     this.enExistencia = true,
     this.seVendePorPeso = false,
     this.codigosAdicionales = const [],
+    this.presentacionesCatalogo = const [],
     this.unidadesAlternas = const [],
     this.stockVisible = 99999.0,
     this.paso,
@@ -37,6 +39,40 @@ class Producto {
     if (u.isNotEmpty) return u;
     return seVendePorPeso ? 'Kg' : 'Und';
   }
+
+  /// La presentación principal usa la foto/unidad del producto. Los códigos
+  /// alternos agregan empaques con etiqueta e imagen propias, pero comparten
+  /// precio y stock, que siguen perteneciendo al producto maestro.
+  List<Map<String, dynamic>> get _presentacionesConfiguradas => [
+    {
+      'codigo': id,
+      'nombre': unidadVenta,
+      'imageUrl': imageUrl,
+      'principal': true,
+    },
+    ...presentacionesCatalogo.map(
+      (p) => {
+        'codigo': p['codigo']?.toString() ?? '',
+        'nombre': p['nombre']?.toString().trim().isNotEmpty == true
+            ? p['nombre'].toString().trim()
+            : 'Otra presentación',
+        'imageUrl': p['imageUrl']?.toString() ?? '',
+        'mostrarEnCatalogo': p['mostrar_en_catalogo'] != false,
+        'principal': false,
+      },
+    ),
+  ];
+
+  List<Map<String, dynamic>> get presentacionesDisponibles =>
+      _presentacionesConfiguradas
+          .where((presentacion) => presentacion['mostrarEnCatalogo'] != false)
+          .toList();
+
+  Map<String, dynamic> presentacionPorCodigo(String? codigo) =>
+      _presentacionesConfiguradas.firstWhere(
+        (presentacion) => presentacion['codigo'] == (codigo ?? id),
+        orElse: () => _presentacionesConfiguradas.first,
+      );
 
   bool get esPorGramos {
     final u = unidad.toLowerCase().trim();
@@ -55,6 +91,22 @@ class Producto {
     return 1.0;
   }
 
+  /// Cantidad de bultos COMPLETOS que representa [cantidad], según las
+  /// presentaciones alternas (`unidades_alternas`: `{nombre, factor}` donde
+  /// factor = unidades por bulto). Devuelve 0 si el producto no se vende por
+  /// bulto o la cantidad no alcanza un bulto completo.
+  int bultosCompletos(double cantidad) {
+    if (seVendePorPeso || unidadesAlternas.isEmpty || cantidad <= 0) return 0;
+    for (final ua in unidadesAlternas) {
+      final factor = ((ua['factor'] as num?) ?? 0).toDouble();
+      if (factor <= 0) continue;
+      if (cantidad >= factor && cantidad % factor == 0) {
+        return (cantidad / factor).round();
+      }
+    }
+    return 0;
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -67,6 +119,7 @@ class Producto {
       'seVendePorPeso': seVendePorPeso,
       'stockVisible': stockVisible,
       'codigos_adicionales': codigosAdicionales,
+      'presentaciones_catalogo': presentacionesCatalogo,
       'unidades_alternas': unidadesAlternas,
       if (paso != null) 'paso': paso,
     };
@@ -84,6 +137,13 @@ class Producto {
       seVendePorPeso: map['seVendePorPeso'] ?? false,
       stockVisible: (map['stockVisible'] ?? 99999.0).toDouble(),
       codigosAdicionales: List<String>.from(map['codigos_adicionales'] ?? []),
+      presentacionesCatalogo: map['presentaciones_catalogo'] != null
+          ? List<Map<String, dynamic>>.from(
+              (map['presentaciones_catalogo'] as List).map(
+                (e) => Map<String, dynamic>.from(e),
+              ),
+            )
+          : [],
       unidadesAlternas: map['unidades_alternas'] != null
           ? List<Map<String, dynamic>>.from(
               map['unidades_alternas'].map((e) => Map<String, dynamic>.from(e)),
@@ -135,8 +195,7 @@ DisponibilidadProducto calcularDisponibilidad({
   if (data.containsKey(campoStock)) {
     final double stockReal = ((data[campoStock] ?? 0) as num).toDouble();
     final num? limiteIndividual = data['limite_individual'];
-    final double limiteAplicado =
-        (limiteIndividual ?? limiteGlobal).toDouble();
+    final double limiteAplicado = (limiteIndividual ?? limiteGlobal).toDouble();
     final double stockVisible = stockReal - limiteAplicado;
     return DisponibilidadProducto(
       stockVisible: stockVisible,
@@ -153,7 +212,28 @@ DisponibilidadProducto calcularDisponibilidad({
 //MEMORIA GLOBAL
 class MemoriaApp {
   static Map<String, double> carrito = {};
+  static const String _lineSeparator = '::presentacion::';
   static const String _key = 'carrito_activo_v1';
+
+  static String claveCarrito(String productoId, String codigoPresentacion) =>
+      codigoPresentacion == productoId
+      ? productoId
+      : '$productoId$_lineSeparator${Uri.encodeComponent(codigoPresentacion)}';
+
+  static String productoIdDeClave(String clave) {
+    final index = clave.indexOf(_lineSeparator);
+    return index < 0 ? clave : clave.substring(0, index);
+  }
+
+  static String codigoPresentacionDeClave(String clave) {
+    final index = clave.indexOf(_lineSeparator);
+    if (index < 0) return clave;
+    return Uri.decodeComponent(clave.substring(index + _lineSeparator.length));
+  }
+
+  static double cantidadProducto(String productoId) => carrito.entries
+      .where((entry) => productoIdDeClave(entry.key) == productoId)
+      .fold(0, (total, entry) => total + entry.value);
 
   static Future<void> cargar() async {
     try {

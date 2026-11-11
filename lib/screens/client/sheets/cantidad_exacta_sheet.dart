@@ -14,14 +14,17 @@ Future<void> mostrarCantidadExactaSheet({
   required Color colorPrimario,
   required Color colorSecundario,
   required double tasaDolar,
+  String? cartKey,
   required void Function(String id, double cantidad) onCarritoChanged,
 }) async {
+  final itemKey = cartKey ?? p.id;
   final double paso = p.pasoEfectivo;
-  double cantidadTemp = MemoriaApp.carrito[p.id] ?? paso;
+  double cantidadTemp = MemoriaApp.carrito[itemKey] ?? paso;
   double? factorActivo;
   int bultosSeleccionados = 0;
 
-  if (p.unidadesAlternas.isNotEmpty && cantidadTemp >= p.unidadesAlternas.first['factor']) {
+  if (p.unidadesAlternas.isNotEmpty &&
+      cantidadTemp >= p.unidadesAlternas.first['factor']) {
     for (final ua in p.unidadesAlternas) {
       final double factor = (ua['factor'] as num).toDouble();
       if (cantidadTemp > 0 && cantidadTemp % factor == 0) {
@@ -105,7 +108,10 @@ Future<void> mostrarCantidadExactaSheet({
                 }
 
                 void ajustarBultos(int delta) {
-                  bultosSeleccionados = (bultosSeleccionados + delta).clamp(0, 999);
+                  bultosSeleccionados = (bultosSeleccionados + delta).clamp(
+                    0,
+                    999,
+                  );
                   if (bultosSeleccionados == 0) {
                     factorActivo = null;
                     cambiarCantidad(paso);
@@ -114,10 +120,12 @@ Future<void> mostrarCantidadExactaSheet({
                   }
                 }
 
-                final double precioUsdUnitario =
-                    tasaDolar > 0 ? p.precio / tasaDolar : 0;
-                final double totalUsd =
-                    tasaDolar > 0 ? totalParcial / tasaDolar : 0;
+                final double precioUsdUnitario = tasaDolar > 0
+                    ? p.precio / tasaDolar
+                    : 0;
+                final double totalUsd = tasaDolar > 0
+                    ? totalParcial / tasaDolar
+                    : 0;
 
                 return Container(
                   constraints: BoxConstraints(
@@ -195,10 +203,11 @@ Future<void> mostrarCantidadExactaSheet({
                                 width: 32,
                                 height: 32,
                                 decoration: BoxDecoration(
-                                  color: (esModoOscuro
-                                          ? Colors.white
-                                          : Colors.black)
-                                      .withValues(alpha: 0.06),
+                                  color:
+                                      (esModoOscuro
+                                              ? Colors.white
+                                              : Colors.black)
+                                          .withValues(alpha: 0.06),
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
@@ -230,7 +239,9 @@ Future<void> mostrarCantidadExactaSheet({
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(19),
                                   border: Border.all(
-                                    color: colorPrimario.withValues(alpha: 0.08),
+                                    color: colorPrimario.withValues(
+                                      alpha: 0.08,
+                                    ),
                                   ),
                                 ),
                                 child: Row(
@@ -244,20 +255,26 @@ Future<void> mostrarCantidadExactaSheet({
                                             ? CachedNetworkImage(
                                                 imageUrl: p.imageUrl,
                                                 fit: BoxFit.cover,
-                                                placeholder: (_, _) => Container(
-                                                  color: colorPrimario
-                                                      .withValues(alpha: 0.05),
-                                                  child: Icon(
-                                                    Icons.image_outlined,
-                                                    color: colorPrimario,
-                                                    size: 22,
-                                                  ),
-                                                ),
+                                                placeholder: (_, _) =>
+                                                    Container(
+                                                      color: colorPrimario
+                                                          .withValues(
+                                                            alpha: 0.05,
+                                                          ),
+                                                      child: Icon(
+                                                        Icons.image_outlined,
+                                                        color: colorPrimario,
+                                                        size: 22,
+                                                      ),
+                                                    ),
                                                 errorWidget: (_, _, _) =>
                                                     Container(
                                                       color: colorPrimario
-                                                          .withValues(alpha: 0.06),
-                                                      alignment: Alignment.center,
+                                                          .withValues(
+                                                            alpha: 0.06,
+                                                          ),
+                                                      alignment:
+                                                          Alignment.center,
                                                       child: Icon(
                                                         Icons.eco_outlined,
                                                         color: colorPrimario,
@@ -266,8 +283,9 @@ Future<void> mostrarCantidadExactaSheet({
                                                     ),
                                               )
                                             : Container(
-                                                color: colorPrimario
-                                                    .withValues(alpha: 0.06),
+                                                color: colorPrimario.withValues(
+                                                  alpha: 0.06,
+                                                ),
                                                 alignment: Alignment.center,
                                                 child: Icon(
                                                   Icons.eco_outlined,
@@ -326,7 +344,8 @@ Future<void> mostrarCantidadExactaSheet({
                                                       ? '\$${precioUsdUnitario.toStringAsFixed(2)} / ${p.unidad}'
                                                       : 'No disponible',
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: GoogleFonts.dmSans(
                                                     color: colorPrimario,
                                                     fontSize: 14,
@@ -352,7 +371,8 @@ Future<void> mostrarCantidadExactaSheet({
                                                       ? 'Disponible'
                                                       : '$stockTexto ${p.unidadVenta} disponibles',
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: GoogleFonts.dmSans(
                                                     color: Colors.black87,
                                                     fontSize: 10,
@@ -395,9 +415,8 @@ Future<void> mostrarCantidadExactaSheet({
                                     RoundStepperButton(
                                       icon: Icons.remove_rounded,
                                       color: colorPrimario,
-                                      onTap: () => cambiarCantidad(
-                                        cantidadTemp - paso,
-                                      ),
+                                      onTap: () =>
+                                          cambiarCantidad(cantidadTemp - paso),
                                     ),
                                     Expanded(
                                       child: TextField(
@@ -415,32 +434,40 @@ Future<void> mostrarCantidadExactaSheet({
                                         decoration: InputDecoration(
                                           border: InputBorder.none,
                                           isDense: true,
-                                           hintText: p.seVendePorPeso || paso < 1 ? '0.0' : '0',
-                                           hintStyle: GoogleFonts.dmSans(
-                                             color: _widgetColorMuted(esModoOscuro)
-                                                 .withValues(alpha: 0.30),
-                                             fontSize: 27,
-                                             fontWeight: FontWeight.w700,
-                                           ),
-                                           suffixText: p.unidadVenta.toLowerCase(),
+                                          hintText: p.seVendePorPeso || paso < 1
+                                              ? '0.0'
+                                              : '0',
+                                          hintStyle: GoogleFonts.dmSans(
+                                            color: _widgetColorMuted(
+                                              esModoOscuro,
+                                            ).withValues(alpha: 0.30),
+                                            fontSize: 27,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                          suffixText: p.unidadVenta
+                                              .toLowerCase(),
                                           suffixStyle: GoogleFonts.dmSans(
-                                            color: _widgetColorMuted(esModoOscuro),
+                                            color: _widgetColorMuted(
+                                              esModoOscuro,
+                                            ),
                                             fontSize: 10,
                                             fontWeight: FontWeight.w800,
                                           ),
                                         ),
                                         onChanged: (value) {
-                                          final crudo = value
-                                              .trim()
-                                              .replaceAll(',', '.');
+                                          final crudo = value.trim().replaceAll(
+                                            ',',
+                                            '.',
+                                          );
                                           if (crudo.isEmpty) {
                                             setModalState(
                                               () => cantidadTemp = 0,
                                             );
                                             return;
                                           }
-                                          final double? valor =
-                                              double.tryParse(crudo);
+                                          final double? valor = double.tryParse(
+                                            crudo,
+                                          );
                                           if (valor == null || valor.isNaN) {
                                             return;
                                           }
@@ -473,9 +500,8 @@ Future<void> mostrarCantidadExactaSheet({
                                     RoundStepperButton(
                                       icon: Icons.add_rounded,
                                       color: colorPrimario,
-                                      onTap: () => cambiarCantidad(
-                                        cantidadTemp + paso,
-                                      ),
+                                      onTap: () =>
+                                          cambiarCantidad(cantidadTemp + paso),
                                     ),
                                   ],
                                 ),
@@ -488,7 +514,9 @@ Future<void> mostrarCantidadExactaSheet({
                                   vertical: 10,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: colorSecundario.withValues(alpha: 0.08),
+                                  color: colorSecundario.withValues(
+                                    alpha: 0.08,
+                                  ),
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 child: Row(
@@ -501,7 +529,9 @@ Future<void> mostrarCantidadExactaSheet({
                                           Text(
                                             'ESTA SELECCIÓN',
                                             style: GoogleFonts.dmSans(
-                                              color: _widgetColorMuted(esModoOscuro),
+                                              color: _widgetColorMuted(
+                                                esModoOscuro,
+                                              ),
                                               fontSize: 8,
                                               fontWeight: FontWeight.w900,
                                               letterSpacing: 0.8,
@@ -520,7 +550,8 @@ Future<void> mostrarCantidadExactaSheet({
                                       ),
                                     ),
                                     Column(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
                                       children: [
                                         Text(
                                           'Bs. ${totalParcial.toStringAsFixed(2)}',
@@ -592,9 +623,11 @@ Future<void> mostrarCantidadExactaSheet({
                                       final ua = p.unidadesAlternas[index];
                                       final double factor =
                                           (ua['factor'] as num).toDouble();
-                                      final double precioBulto = p.precio * factor;
-                                      final double usdBulto =
-                                          tasaDolar > 0 ? precioBulto / tasaDolar : 0;
+                                      final double precioBulto =
+                                          p.precio * factor;
+                                      final double usdBulto = tasaDolar > 0
+                                          ? precioBulto / tasaDolar
+                                          : 0;
                                       final bool seleccionado =
                                           factorActivo == factor;
 
@@ -602,7 +635,9 @@ Future<void> mostrarCantidadExactaSheet({
                                         behavior: HitTestBehavior.opaque,
                                         onTap: () => seleccionarBulto(factor),
                                         child: AnimatedContainer(
-                                          duration: const Duration(milliseconds: 180),
+                                          duration: const Duration(
+                                            milliseconds: 180,
+                                          ),
                                           width: 138,
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 10,
@@ -610,13 +645,19 @@ Future<void> mostrarCantidadExactaSheet({
                                           ),
                                           decoration: BoxDecoration(
                                             color: seleccionado
-                                                ? colorSecundario.withValues(alpha: 0.10)
+                                                ? colorSecundario.withValues(
+                                                    alpha: 0.10,
+                                                  )
                                                 : Colors.white,
-                                            borderRadius: BorderRadius.circular(15),
+                                            borderRadius: BorderRadius.circular(
+                                              15,
+                                            ),
                                             border: Border.all(
                                               color: seleccionado
                                                   ? colorSecundario
-                                                  : colorSecundario.withValues(alpha: 0.20),
+                                                  : colorSecundario.withValues(
+                                                      alpha: 0.20,
+                                                    ),
                                               width: seleccionado ? 1.4 : 1,
                                             ),
                                           ),
@@ -630,17 +671,20 @@ Future<void> mostrarCantidadExactaSheet({
                                                     child: Text(
                                                       '${ua['nombre']}',
                                                       maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                       style: GoogleFonts.dmSans(
                                                         color: Colors.black87,
                                                         fontSize: 9.5,
-                                                        fontWeight: FontWeight.w900,
+                                                        fontWeight:
+                                                            FontWeight.w900,
                                                       ),
                                                     ),
                                                   ),
                                                   if (seleccionado)
                                                     Icon(
-                                                      Icons.check_circle_rounded,
+                                                      Icons
+                                                          .check_circle_rounded,
                                                       color: colorSecundario,
                                                       size: 13,
                                                     ),
@@ -652,7 +696,9 @@ Future<void> mostrarCantidadExactaSheet({
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: GoogleFonts.dmSans(
-                                                  color: _widgetColorMuted(esModoOscuro),
+                                                  color: _widgetColorMuted(
+                                                    esModoOscuro,
+                                                  ),
                                                   fontSize: 8,
                                                   fontWeight: FontWeight.w700,
                                                 ),
@@ -664,11 +710,13 @@ Future<void> mostrarCantidadExactaSheet({
                                                     child: Text(
                                                       'Bs. ${precioBulto.toStringAsFixed(2)}',
                                                       maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                       style: GoogleFonts.dmSans(
                                                         color: colorSecundario,
                                                         fontSize: 10.5,
-                                                        fontWeight: FontWeight.w900,
+                                                        fontWeight:
+                                                            FontWeight.w900,
                                                       ),
                                                     ),
                                                   ),
@@ -678,7 +726,8 @@ Future<void> mostrarCantidadExactaSheet({
                                                       style: GoogleFonts.dmSans(
                                                         color: colorPrimario,
                                                         fontSize: 9.5,
-                                                        fontWeight: FontWeight.w900,
+                                                        fontWeight:
+                                                            FontWeight.w900,
                                                       ),
                                                     ),
                                                 ],
@@ -690,78 +739,92 @@ Future<void> mostrarCantidadExactaSheet({
                                     },
                                   ),
                                 ),
-                                if (factorActivo != null && bultosSeleccionados > 0) ...[
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: colorSecundario.withValues(alpha: 0.06),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: colorSecundario.withValues(alpha: 0.12),
+                                if (factorActivo != null &&
+                                    bultosSeleccionados > 0) ...[
+                                  const SizedBox(height: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
                                     ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.inventory_2_rounded,
-                                        color: colorSecundario,
-                                        size: 16,
+                                    decoration: BoxDecoration(
+                                      color: colorSecundario.withValues(
+                                        alpha: 0.06,
                                       ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: colorSecundario.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.inventory_2_rounded,
+                                          color: colorSecundario,
+                                          size: 16,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'BULTOS SELECCIONADOS',
+                                                style: GoogleFonts.dmSans(
+                                                  color: _widgetColorMuted(
+                                                    esModoOscuro,
+                                                  ),
+                                                  fontSize: 7,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: 0.8,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '$bultosSeleccionados x ${formatearCantidad(factorActivo!)} ${p.unidad} = ${formatearCantidad(cantidadTemp)} ${p.unidad}',
+                                                style: GoogleFonts.dmSans(
+                                                  color: Colors.black87,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Row(
                                           children: [
-                                            Text(
-                                              'BULTOS SELECCIONADOS',
-                                              style: GoogleFonts.dmSans(
-                                                color: _widgetColorMuted(esModoOscuro),
-                                                fontSize: 7,
-                                                fontWeight: FontWeight.w900,
-                                                letterSpacing: 0.8,
+                                            _BultoStepperButton(
+                                              icon: Icons.remove_rounded,
+                                              color: colorSecundario,
+                                              onTap: () => ajustarBultos(-1),
+                                            ),
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                  ),
+                                              child: Text(
+                                                '$bultosSeleccionados',
+                                                style: GoogleFonts.dmSans(
+                                                  color: Colors.black87,
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w900,
+                                                ),
                                               ),
                                             ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                               '$bultosSeleccionados x ${formatearCantidad(factorActivo!)} ${p.unidad} = ${formatearCantidad(cantidadTemp)} ${p.unidad}',
-                                              style: GoogleFonts.dmSans(
-                                                color: Colors.black87,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                              ),
+                                            _BultoStepperButton(
+                                              icon: Icons.add_rounded,
+                                              color: colorSecundario,
+                                              onTap: () => ajustarBultos(1),
                                             ),
                                           ],
                                         ),
-                                      ),
-                                      Row(
-                                        children: [
-                                          _BultoStepperButton(
-                                            icon: Icons.remove_rounded,
-                                            color: colorSecundario,
-                                            onTap: () => ajustarBultos(-1),
-                                          ),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                                            child: Text(
-                                              '$bultosSeleccionados',
-                                              style: GoogleFonts.dmSans(
-                                                color: Colors.black87,
-                                                fontSize: 18,
-                                                fontWeight: FontWeight.w900,
-                                              ),
-                                            ),
-                                          ),
-                                          _BultoStepperButton(
-                                            icon: Icons.add_rounded,
-                                            color: colorSecundario,
-                                            onTap: () => ajustarBultos(1),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
                                 ],
                               ],
                             ],
@@ -776,17 +839,21 @@ Future<void> mostrarCantidadExactaSheet({
                               GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
-                                  onCarritoChanged(p.id, 0);
+                                  onCarritoChanged(itemKey, 0);
                                   Navigator.of(sheetContext).pop();
                                 },
                                 child: Container(
                                   width: 48,
                                   height: 48,
                                   decoration: BoxDecoration(
-                                    color: Colors.redAccent.withValues(alpha: 0.08),
+                                    color: Colors.redAccent.withValues(
+                                      alpha: 0.08,
+                                    ),
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(
-                                      color: Colors.redAccent.withValues(alpha: 0.14),
+                                      color: Colors.redAccent.withValues(
+                                        alpha: 0.14,
+                                      ),
                                     ),
                                   ),
                                   alignment: Alignment.center,
@@ -805,9 +872,9 @@ Future<void> mostrarCantidadExactaSheet({
                                 onTap: () {
                                   final exacta = _leerCantidadDelCampo();
                                   if (exacta <= 0) {
-                                    onCarritoChanged(p.id, 0);
+                                    onCarritoChanged(itemKey, 0);
                                   } else {
-                                    onCarritoChanged(p.id, exacta);
+                                    onCarritoChanged(itemKey, exacta);
                                   }
                                   Navigator.of(sheetContext).pop();
                                 },

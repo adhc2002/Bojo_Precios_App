@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
@@ -17,6 +17,7 @@ import '../../widgets/catalogo/market_status_bar.dart';
 import '../../widgets/catalogo/market_empty_state.dart';
 import '../../widgets/catalogo/budget_currency_card.dart';
 import '../../widgets/catalogo/market_header_delegate.dart';
+import '../../widgets/catalogo/presentation_selector.dart';
 import 'sheets/cantidad_exacta_sheet.dart';
 
 class CatalogoScreen extends StatefulWidget {
@@ -34,10 +35,12 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
 
   List<Producto> _productosCacheados = [];
   bool _estaCargandoInicialmente = true;
+  bool _falloCarga = false;
 
   double _tasaDolar = 0.0;
   String _fechaExcel = 'Consultando...';
   Set<String> _favoritos = {};
+  final Map<String, String> _presentacionActiva = {};
   double _presupuesto = 0.0;
 
   // Límite global de stock (num -> double: nunca 'int' con datos de Firestore)
@@ -94,8 +97,11 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
                   color: const Color(0xFF2E7D32).withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.lightbulb_outline_rounded,
-                    color: Color(0xFF2E7D32), size: 26),
+                child: const Icon(
+                  Icons.lightbulb_outline_rounded,
+                  color: Color(0xFF2E7D32),
+                  size: 26,
+                ),
               ),
               const SizedBox(height: 14),
               Text(
@@ -124,12 +130,17 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
                     backgroundColor: const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   onPressed: () => Navigator.pop(ctx),
-                  child: Text('ENTENDIDO',
-                      style: GoogleFonts.dmSans(
-                          fontWeight: FontWeight.bold, fontSize: 12)),
+                  child: Text(
+                    'ENTENDIDO',
+                    style: GoogleFonts.dmSans(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -328,8 +339,9 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
   }
 
   void _iniciarEscuchaSilenciosa() async {
+    // 1) Cache de Firestore (best-effort): si falla o tarda, NO aborta la
+    //    carga de red (antes un solo try/catch impedía llegar a la red).
     try {
-      // 1) Cache de Firestore (rápido en web/iOS repetido)
       final results = await Future.wait<Object?>([
         FirebaseFirestore.instance
             .collection('configuracion')
@@ -355,39 +367,64 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
           });
         }
       }
-
-      // 2) Red (fuente de verdad) en paralelo
-      final red = await Future.wait([
-        FirebaseFirestore.instance
-            .collection('configuracion')
-            .doc('sistema')
-            .get()
-            .timeout(const Duration(seconds: 10)),
-        FirebaseFirestore.instance
-            .collection('productos')
-            .get()
-            .timeout(const Duration(seconds: 12)),
-      ]).timeout(const Duration(seconds: 15));
-
-      _aplicarConfig(red[0] as DocumentSnapshot);
-      final productosSnap = red[1] as QuerySnapshot;
-      final nuevosProductos = _mapearProductos(productosSnap);
-
-      if (mounted) {
-        _invalidarCacheFiltros();
-        setState(() {
-          _productosCacheados = nuevosProductos;
-          _estaCargandoInicialmente = false;
-        });
-        _guardarCacheProductos(nuevosProductos);
-      }
-      unawaited(InventarioService.instance.cargar(forzar: true));
     } catch (e) {
-      debugPrint('Error cargando productos: $e');
-      if (mounted) {
-        setState(() => _estaCargandoInicialmente = false);
+      debugPrint('Cache Firestore no disponible: $e');
+    }
+
+    // 2) Red (fuente de verdad) con reintento automático
+    for (int intento = 0; intento < 2; intento++) {
+      if (intento > 0) {
+        await Future.delayed(const Duration(seconds: 2));
+      }
+      if (!mounted) return;
+      try {
+        final red = await Future.wait([
+          FirebaseFirestore.instance
+              .collection('configuracion')
+              .doc('sistema')
+              .get()
+              .timeout(const Duration(seconds: 15)),
+          FirebaseFirestore.instance
+              .collection('productos')
+              .get()
+              .timeout(const Duration(seconds: 20)),
+        ]).timeout(const Duration(seconds: 25));
+
+        _aplicarConfig(red[0] as DocumentSnapshot);
+        final productosSnap = red[1] as QuerySnapshot;
+        final nuevosProductos = _mapearProductos(productosSnap);
+
+        if (mounted) {
+          _invalidarCacheFiltros();
+          setState(() {
+            _productosCacheados = nuevosProductos;
+            _estaCargandoInicialmente = false;
+            _falloCarga = false;
+          });
+          _guardarCacheProductos(nuevosProductos);
+        }
+        unawaited(InventarioService.instance.cargar(forzar: true));
+        return;
+      } catch (e) {
+        debugPrint('Error cargando productos (intento ${intento + 1}): $e');
       }
     }
+
+    // Se agotaron los intentos: si no hay nada que mostrar, avisar al usuario
+    if (mounted) {
+      setState(() {
+        _estaCargandoInicialmente = false;
+        _falloCarga = _productosCacheados.isEmpty;
+      });
+    }
+  }
+
+  void _reintentarCarga() {
+    setState(() {
+      _falloCarga = false;
+      _estaCargandoInicialmente = true;
+    });
+    _iniciarEscuchaSilenciosa();
   }
 
   void _aplicarConfig(DocumentSnapshot? configSnap) {
@@ -431,6 +468,16 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
         unidadesAlternas: data['unidades_alternas'] != null
             ? List<Map<String, dynamic>>.from(data['unidades_alternas'])
             : [],
+        codigosAdicionales: List<String>.from(
+          data['codigos_adicionales'] ?? const [],
+        ),
+        presentacionesCatalogo: data['presentaciones_catalogo'] is List
+            ? List<Map<String, dynamic>>.from(
+                (data['presentaciones_catalogo'] as List).map(
+                  (item) => Map<String, dynamic>.from(item as Map),
+                ),
+              )
+            : const [],
       );
     }).toList();
   }
@@ -439,8 +486,9 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final String cacheKey = 'productos_cache_v2_$_sedeActual';
-      final List<Map<String, dynamic>> jsonList =
-          productos.map((p) => p.toMap()).toList();
+      final List<Map<String, dynamic>> jsonList = productos
+          .map((p) => p.toMap())
+          .toList();
       final String encoded = json.encode(jsonList);
       // Verificar que no exceda el limite de localStorage (~4.5MB seguro)
       if (encoded.length < 4 * 1024 * 1024) {
@@ -483,55 +531,107 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     });
   }
 
-  void _sumarCantidad(Producto p) {
-    double cantidadActual = MemoriaApp.carrito[p.id] ?? 0.0;
-    double paso = p.pasoEfectivo;
-    final double nuevaCantidad = redondearCantidad(cantidadActual + paso);
+  Map<String, dynamic> _presentacionElegida(Producto p) {
+    final opciones = p.presentacionesDisponibles;
+    final codigo = _presentacionActiva[p.id];
+    return opciones.firstWhere(
+      (opcion) => opcion['codigo']?.toString() == codigo,
+      orElse: () => opciones.first,
+    );
+  }
 
-    if (p.stockIlimitado) {
-      setState(() => MemoriaApp.carrito[p.id] = nuevaCantidad);
+  Future<void> _abrirCarruselPresentaciones(Producto p) async {
+    final elegida = await seleccionarPresentacion(
+      context: context,
+      producto: p,
+      codigoSeleccionado: _presentacionActiva[p.id],
+    );
+    final codigo = elegida?['codigo']?.toString();
+    if (codigo == null || codigo.isEmpty || !mounted) return;
+    setState(() => _presentacionActiva[p.id] = codigo);
+  }
+
+  Future<void> _sumarCantidad(Producto p) async {
+    final presentacion = _presentacionElegida(p);
+    final key = MemoriaApp.claveCarrito(
+      p.id,
+      presentacion['codigo'].toString(),
+    );
+    final actual = MemoriaApp.carrito[key] ?? 0.0;
+    final propuesta = redondearCantidad(actual + p.pasoEfectivo);
+    final totalPropuesto = MemoriaApp.cantidadProducto(p.id) + p.pasoEfectivo;
+    if (p.stockIlimitado || totalPropuesto <= p.stockVisible) {
+      setState(() => MemoriaApp.carrito[key] = propuesta);
       unawaited(MemoriaApp.guardar());
       HapticFeedback.selectionClick();
       return;
     }
-
-    if (nuevaCantidad <= p.stockVisible) {
-      setState(() => MemoriaApp.carrito[p.id] = nuevaCantidad);
-      unawaited(MemoriaApp.guardar());
-      HapticFeedback.selectionClick();
-    } else if (cantidadActual < p.stockVisible) {
-      // Stock alcanza para una fracción del paso (ej: 0.3 kg con paso 0.5).
-      setState(
-        () => MemoriaApp.carrito[p.id] = redondearCantidad(p.stockVisible),
-      );
-      unawaited(MemoriaApp.guardar());
-      HapticFeedback.selectionClick();
-    } else {
-      HapticFeedback.mediumImpact();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '¡Ups! Solo quedan ${formatearCantidad(p.stockVisible)} '
-            '${p.unidadVenta} de ${p.nombre}.',
-          ),
-          backgroundColor: Colors.orange.shade800,
-          duration: const Duration(seconds: 2),
+    HapticFeedback.mediumImpact();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Solo quedan ${formatearCantidad(p.stockVisible)} ${p.unidadVenta} de ${p.nombre} en total.',
         ),
-      );
-    }
+        backgroundColor: Colors.orange.shade800,
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   void _restarCantidad(Producto p) {
-    double cantidadActual = MemoriaApp.carrito[p.id] ?? 0.0;
-    double paso = p.pasoEfectivo;
-    if (cantidadActual - paso <= 0) {
-      setState(() => MemoriaApp.carrito.remove(p.id));
-    } else {
-      setState(
-        () => MemoriaApp.carrito[p.id] = redondearCantidad(cantidadActual - paso),
-      );
-    }
+    final code =
+        _presentacionActiva[p.id] ??
+        p.presentacionesDisponibles.first['codigo'].toString();
+    final key = MemoriaApp.claveCarrito(p.id, code);
+    final actual = MemoriaApp.carrito[key] ?? 0.0;
+    if (actual <= 0) return;
+    final next = redondearCantidad(actual - p.pasoEfectivo);
+    setState(() {
+      if (next <= 0) {
+        MemoriaApp.carrito.remove(key);
+      } else {
+        MemoriaApp.carrito[key] = next;
+      }
+    });
     unawaited(MemoriaApp.guardar());
+  }
+
+  Future<void> _cantidadExacta(Producto p) async {
+    final presentacion = _presentacionElegida(p);
+    final key = MemoriaApp.claveCarrito(
+      p.id,
+      presentacion['codigo'].toString(),
+    );
+    await mostrarCantidadExactaSheet(
+      context: context,
+      p: p,
+      cartKey: key,
+      esModoOscuro: _esModoOscuro,
+      colorPrimario: _colorPrimario,
+      colorSecundario: _colorSecundario,
+      tasaDolar: _tasaDolar,
+      onCarritoChanged: (id, cantidad) {
+        if (cantidad <= 0) {
+          MemoriaApp.carrito.remove(id);
+        } else {
+          final totalOtro =
+              MemoriaApp.cantidadProducto(p.id) - (MemoriaApp.carrito[id] ?? 0);
+          if (!p.stockIlimitado && totalOtro + cantidad > p.stockVisible) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'La cantidad supera el inventario compartido disponible.',
+                ),
+              ),
+            );
+            return;
+          }
+          MemoriaApp.carrito[id] = redondearCantidad(cantidad);
+        }
+        unawaited(MemoriaApp.guardar());
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   // =======================================================================
@@ -992,7 +1092,6 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     ctrl.dispose();
   }
 
-
   Color widgetColorMuted(bool dark) =>
       dark ? Colors.white54 : const Color(0xFF727970);
 
@@ -1003,7 +1102,7 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     };
     double totalBs = 0.0;
     MemoriaApp.carrito.forEach((id, cantidad) {
-      final precio = precioMap[id];
+      final precio = precioMap[MemoriaApp.productoIdDeClave(id)];
       if (precio != null) totalBs += (precio * cantidad);
     });
     return totalBs / _tasaDolar;
@@ -1033,14 +1132,66 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     if (_estaCargandoInicialmente && _productosCacheados.isEmpty) {
       return Scaffold(
         backgroundColor: background,
+        body: Center(child: CircularProgressIndicator(color: _colorPrimario)),
+      );
+    }
+
+    if (_falloCarga && _productosCacheados.isEmpty) {
+      return Scaffold(
+        backgroundColor: background,
         body: Center(
-          child: CircularProgressIndicator(color: _colorPrimario),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.wifi_off_rounded, size: 56, color: muted),
+                const SizedBox(height: 16),
+                Text(
+                  'No pudimos cargar el catálogo',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Revisa tu conexión a internet e intenta de nuevo.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: muted),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _colorPrimario,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _reintentarCarga,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text(
+                    'REINTENTAR',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
 
-        if (_productosVisiblesCache == null) {
-          _productosVisiblesCache = _productosCacheados.where((p) {
+    if (_productosVisiblesCache == null) {
+      _productosVisiblesCache =
+          _productosCacheados.where((p) {
             final coincideTexto =
                 _searchQuery.isEmpty ||
                 p.nombre.toLowerCase().contains(_searchQuery);
@@ -1051,266 +1202,248 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
             };
             return p.enExistencia && coincideTexto && coincideFiltro;
           }).toList()..sort(
-            (a, b) =>
-                a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()),
+            (a, b) => a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()),
           );
+    }
+    final productosVisibles = _productosVisiblesCache!;
+
+    if (_listaEspaciosCache == null) {
+      final categoriasSet = <String>{'TODOS'};
+      for (final p in _productosCacheados) {
+        if (p.enExistencia && p.categoria.trim().isNotEmpty) {
+          categoriasSet.add(p.categoria.trim().toUpperCase());
         }
-        final productosVisibles = _productosVisiblesCache!;
+      }
+      final tmp = categoriasSet.toList()..sort();
+      tmp.remove('TODOS');
+      tmp.insert(0, 'TODOS');
+      tmp.insert(1, 'FAVORITOS');
+      _listaEspaciosCache = tmp;
+    }
+    final listaEspacios = _listaEspaciosCache!;
 
-        if (_listaEspaciosCache == null) {
-          final categoriasSet = <String>{'TODOS'};
-          for (final p in _productosCacheados) {
-            if (p.enExistencia && p.categoria.trim().isNotEmpty) {
-              categoriasSet.add(p.categoria.trim().toUpperCase());
-            }
-          }
-          final tmp = categoriasSet.toList()..sort();
-          tmp.remove('TODOS');
-          tmp.insert(0, 'TODOS');
-          tmp.insert(1, 'FAVORITOS');
-          _listaEspaciosCache = tmp;
-        }
-        final listaEspacios = _listaEspaciosCache!;
+    final totalCarrito = MemoriaApp.carrito.length;
+    final gastado = _totalLlevadoDolares;
+    final tituloSeccion = _espacioActivo == 'TODOS'
+        ? 'La plaza de hoy'
+        : _espacioActivo == 'FAVORITOS'
+        ? 'Lo que te gusta'
+        : _espacioActivo[0] + _espacioActivo.substring(1).toLowerCase();
 
-        final totalCarrito = MemoriaApp.carrito.length;
-        final gastado = _totalLlevadoDolares;
-        final tituloSeccion = _espacioActivo == 'TODOS'
-            ? 'La plaza de hoy'
-            : _espacioActivo == 'FAVORITOS'
-            ? 'Lo que te gusta'
-            : _espacioActivo[0] + _espacioActivo.substring(1).toLowerCase();
-
-        return Scaffold(
-          backgroundColor: background,
-          body: Stack(
-            children: [
-              Positioned.fill(
-                child: MarketBackdrop(
-                  primary: _colorPrimario,
-                  secondary: _colorSecundario,
-                  dark: _esModoOscuro,
-                ),
-              ),
-              SafeArea(
-                bottom: false,
-                child: CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  slivers: [
-                    SliverPersistentHeader(
-                      pinned: true,
-                      delegate: MarketHeaderDelegate(
-                        bgColor: background,
-                        surface: surface,
-                        textColor: textColor,
-                        muted: muted,
-                        primary: _colorPrimario,
-                        secondary: _colorSecundario,
-                        searchCtrl: _searchCtrl,
-                        searchQuery: _searchQuery,
-                        onSearchChanged: _onSearchChanged,
-                        onClearSearch: () {
-                          _searchCtrl.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                        onScannerTap: () async {
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const ScannerScreen(),
-                            ),
-                          );
-                          if (mounted) setState(() {});
-                        },
-                         onHelpTap: _mostrarTipRapido,
-                        sedeActual: _sedeActual,
-                        onCambiarSede: _mostrarSelectorDeSede,
-                        tasaDolar: _tasaDolar,
-                        fechaExcel: _fechaExcel,
-                        carritoCount: totalCarrito,
-                        presupuesto: _presupuesto,
-                        gastadoDolares: gastado,
-                        tituloSeccion: tituloSeccion,
-                        totalProductos: productosVisibles.length,
-                        listaEspacios: listaEspacios,
-                        espacioActivo: _espacioActivo,
-                        filterLabel: _filterLabel,
-                        onFilterTap: (espacio) {
-                          _invalidarCacheFiltros();
-                          setState(() {
-                            _espacioActivo = espacio;
-                            _searchCtrl.clear();
-                            _searchQuery = '';
-                          });
-                        },
-                      ),
-                    ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                    if (productosVisibles.isEmpty)
-                      SliverToBoxAdapter(
-                        child: MarketEmptyState(
-                          textColor: textColor,
-                          muted: muted,
-                          primary: _colorPrimario,
-                          searchActive: _searchQuery.isNotEmpty,
-                        ),
-                      )
-                    else
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 180),
-                        sliver: Builder(
-                          builder: (context) {
-                            // 🖼️ La imagen SIEMPRE es un cuadrado perfecto:
-                            // se calcula el ancho real de cada columna (3
-                            // columnas, con el padding y los espacios ya
-                            // descontados) y se usa ese mismo valor como
-                            // alto de la miniatura. Así, sin importar el
-                            // tamaño de pantalla, la foto nunca se estira,
-                            // se recorta feo ni se "rompe".
-                            const double kPaddingHorizontal = 32; // 16 + 16
-                            const double kCrossSpacing = 18;
-                            const double kColumnas = 3;
-                            const double kAltoFicha =
-                                112; // ficha + borde visual + controles
-                            final double anchoDisponible =
-                                MediaQuery.of(context).size.width -
-                                kPaddingHorizontal -
-                                (kCrossSpacing * (kColumnas - 1));
-                            final double anchoColumna =
-                                anchoDisponible / kColumnas;
-                            final double altoCelda = anchoColumna + kAltoFicha;
-
-                            return SliverGrid(
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: kColumnas.toInt(),
-                                    mainAxisExtent: altoCelda,
-                                    crossAxisSpacing: kCrossSpacing,
-                                    mainAxisSpacing: 26,
-                                  ),
-                              delegate: SliverChildBuilderDelegate((
-                                context,
-                                index,
-                              ) {
-                                final p = productosVisibles[index];
-                                return MarketProductCard(
-                                  producto: p,
-                                  cantidad: MemoriaApp.carrito[p.id] ?? 0,
-                                  esFavorito: _favoritos.contains(p.id),
-                                  surface: surface,
-                                  textColor: textColor,
-                                  muted: muted,
-                                  primary: _colorPrimario,
-                                  secondary: _colorSecundario,
-                                  dark: _esModoOscuro,
-                                  tasaDolar: _tasaDolar,
-                                  alterno: index.isEven,
-                                  onSumar: () => _sumarCantidad(p),
-                                  onRestar: () => _restarCantidad(p),
-                                  onTapExacto: () =>
-                                      mostrarCantidadExactaSheet(
-                                        context: context,
-                                        p: p,
-                                        esModoOscuro: _esModoOscuro,
-                                        colorPrimario: _colorPrimario,
-                                        colorSecundario: _colorSecundario,
-                                        tasaDolar: _tasaDolar,
-                                        onCarritoChanged: (id, cantidad) {
-                                          if (cantidad <= 0) {
-                                            MemoriaApp.carrito.remove(id);
-                                          } else {
-                                            MemoriaApp.carrito[id] =
-                                                redondearCantidad(cantidad);
-                                          }
-                                          unawaited(MemoriaApp.guardar());
-                                          if (mounted) setState(() {});
-                                        },
-                                      ),
-                                  onToggleFavorito: () => _toggleFavorito(p.id),
-                                );
-                              }, childCount: productosVisibles.length),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: 12,
-                child: MarketStatusBar(
-                  primary: _colorPrimario,
-                  secondary: _colorSecundario,
-                  surface: surface,
-                  textColor: textColor,
-                  muted: muted,
-                  dark: _esModoOscuro,
-                  items: totalCarrito,
-                  spent: gastado,
-                  budget: _presupuesto,
-                  onOpenCart: () async {
-                    if (MemoriaApp.carrito.isEmpty) return;
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => CarritoScreen(
-                          carritoOriginal: MemoriaApp.carrito,
-                          inventarioCompleto: _productosCacheados,
-                          presupuesto: _presupuesto,
-                          gastadoDolares: _totalLlevadoDolares,
-                        ),
-                      ),
-                    );
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-              AsistenteBojoWidget(
-                presupuesto: _presupuesto,
-                gastado: _totalLlevadoDolares,
-                tasaDolar: _tasaDolar,
-                itemsEnCarrito: MemoriaApp.carrito.length,
-                inventario: _productosCacheados,
-                carritoActivo: MemoriaApp.carrito,
-                esModoOscuro: _esModoOscuro,
-                colorPrimario: _colorPrimario,
-                colorSecundario: _colorSecundario,
-                colorTextoP: textColor,
-                colorTextoS: muted,
-                fuente: 'DM Sans',
-                onTapPresupuesto: () =>
-                    _definirPresupuesto(background, surface, textColor),
-                onVerCarrito: () async {
-                  if (MemoriaApp.carrito.isEmpty) return;
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => CarritoScreen(
-                        carritoOriginal: MemoriaApp.carrito,
-                        inventarioCompleto: _productosCacheados,
-                        presupuesto: _presupuesto,
-                        gastadoDolares: _totalLlevadoDolares,
-                      ),
-                    ),
-                  );
-                  if (mounted) setState(() {});
-                },
-                onModificarCarrito: (idProducto, cantidad) {
-                  setState(() {
-                    final actual = MemoriaApp.carrito[idProducto] ?? 0.0;
-                    final nuevaCant = redondearCantidad(actual + cantidad);
-                    if (nuevaCant <= 0) {
-                      MemoriaApp.carrito.remove(idProducto);
-                    } else {
-                      MemoriaApp.carrito[idProducto] = nuevaCant;
-                    }
-                  });
-                },
-              ),
-            ],
+    return Scaffold(
+      backgroundColor: background,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: MarketBackdrop(
+              primary: _colorPrimario,
+              secondary: _colorSecundario,
+              dark: _esModoOscuro,
+            ),
           ),
-        );
+          SafeArea(
+            bottom: false,
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: MarketHeaderDelegate(
+                    bgColor: background,
+                    surface: surface,
+                    textColor: textColor,
+                    muted: muted,
+                    primary: _colorPrimario,
+                    secondary: _colorSecundario,
+                    searchCtrl: _searchCtrl,
+                    searchQuery: _searchQuery,
+                    onSearchChanged: _onSearchChanged,
+                    onClearSearch: () {
+                      _searchCtrl.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                    onScannerTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ScannerScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                    onHelpTap: _mostrarTipRapido,
+                    sedeActual: _sedeActual,
+                    onCambiarSede: _mostrarSelectorDeSede,
+                    tasaDolar: _tasaDolar,
+                    fechaExcel: _fechaExcel,
+                    carritoCount: totalCarrito,
+                    presupuesto: _presupuesto,
+                    gastadoDolares: gastado,
+                    tituloSeccion: tituloSeccion,
+                    totalProductos: productosVisibles.length,
+                    listaEspacios: listaEspacios,
+                    espacioActivo: _espacioActivo,
+                    filterLabel: _filterLabel,
+                    onFilterTap: (espacio) {
+                      _invalidarCacheFiltros();
+                      setState(() {
+                        _espacioActivo = espacio;
+                        _searchCtrl.clear();
+                        _searchQuery = '';
+                      });
+                    },
+                  ),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                if (productosVisibles.isEmpty)
+                  SliverToBoxAdapter(
+                    child: MarketEmptyState(
+                      textColor: textColor,
+                      muted: muted,
+                      primary: _colorPrimario,
+                      searchActive: _searchQuery.isNotEmpty,
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 180),
+                    sliver: Builder(
+                      builder: (context) {
+                        // 🖼️ La imagen SIEMPRE es un cuadrado perfecto:
+                        // se calcula el ancho real de cada columna (3
+                        // columnas, con el padding y los espacios ya
+                        // descontados) y se usa ese mismo valor como
+                        // alto de la miniatura. Así, sin importar el
+                        // tamaño de pantalla, la foto nunca se estira,
+                        // se recorta feo ni se "rompe".
+                        const double kPaddingHorizontal = 32; // 16 + 16
+                        const double kCrossSpacing = 18;
+                        const double kColumnas = 3;
+                        const double kAltoFicha = 112;
+                        final double anchoDisponible =
+                            MediaQuery.of(context).size.width -
+                            kPaddingHorizontal -
+                            (kCrossSpacing * (kColumnas - 1));
+                        final double anchoColumna = anchoDisponible / kColumnas;
+                        final double altoCelda = anchoColumna + kAltoFicha;
+
+                        return SliverGrid(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: kColumnas.toInt(),
+                                mainAxisExtent: altoCelda,
+                                crossAxisSpacing: kCrossSpacing,
+                                mainAxisSpacing: 26,
+                              ),
+                          delegate: SliverChildBuilderDelegate((
+                            context,
+                            index,
+                          ) {
+                            final p = productosVisibles[index];
+                            return MarketProductCard(
+                              producto: p,
+                              presentacionActiva: _presentacionActiva[p.id],
+                              cantidad: MemoriaApp.cantidadProducto(p.id),
+                              esFavorito: _favoritos.contains(p.id),
+                              surface: surface,
+                              textColor: textColor,
+                              muted: muted,
+                              primary: _colorPrimario,
+                              secondary: _colorSecundario,
+                              dark: _esModoOscuro,
+                              tasaDolar: _tasaDolar,
+                              alterno: index.isEven,
+                              onSumar: () => _sumarCantidad(p),
+                              onRestar: () => _restarCantidad(p),
+                              onTapExacto: () => _cantidadExacta(p),
+                              onToggleFavorito: () => _toggleFavorito(p.id),
+                              onTapPresentacion: () =>
+                                  _abrirCarruselPresentaciones(p),
+                            );
+                          }, childCount: productosVisibles.length),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: MarketStatusBar(
+              primary: _colorPrimario,
+              secondary: _colorSecundario,
+              surface: surface,
+              textColor: textColor,
+              muted: muted,
+              dark: _esModoOscuro,
+              items: totalCarrito,
+              spent: gastado,
+              budget: _presupuesto,
+              onOpenCart: () async {
+                if (MemoriaApp.carrito.isEmpty) return;
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => CarritoScreen(
+                      carritoOriginal: MemoriaApp.carrito,
+                      inventarioCompleto: _productosCacheados,
+                      presupuesto: _presupuesto,
+                      gastadoDolares: _totalLlevadoDolares,
+                    ),
+                  ),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+          AsistenteBojoWidget(
+            presupuesto: _presupuesto,
+            gastado: _totalLlevadoDolares,
+            tasaDolar: _tasaDolar,
+            itemsEnCarrito: MemoriaApp.carrito.length,
+            inventario: _productosCacheados,
+            carritoActivo: MemoriaApp.carrito,
+            esModoOscuro: _esModoOscuro,
+            colorPrimario: _colorPrimario,
+            colorSecundario: _colorSecundario,
+            colorTextoP: textColor,
+            colorTextoS: muted,
+            fuente: 'DM Sans',
+            onTapPresupuesto: () =>
+                _definirPresupuesto(background, surface, textColor),
+            onVerCarrito: () async {
+              if (MemoriaApp.carrito.isEmpty) return;
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CarritoScreen(
+                    carritoOriginal: MemoriaApp.carrito,
+                    inventarioCompleto: _productosCacheados,
+                    presupuesto: _presupuesto,
+                    gastadoDolares: _totalLlevadoDolares,
+                  ),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+            onModificarCarrito: (idProducto, cantidad) {
+              setState(() {
+                final actual = MemoriaApp.carrito[idProducto] ?? 0.0;
+                final nuevaCant = redondearCantidad(actual + cantidad);
+                if (nuevaCant <= 0) {
+                  MemoriaApp.carrito.remove(idProducto);
+                } else {
+                  MemoriaApp.carrito[idProducto] = nuevaCant;
+                }
+              });
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   String _filterLabel(String value) {
@@ -1324,4 +1457,3 @@ class _CatalogoScreenState extends State<CatalogoScreen> {
     }
   }
 }
-

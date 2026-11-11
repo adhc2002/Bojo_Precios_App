@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/producto.dart';
 
-/// Caché compartida de productos con lookup O(1) por id y código.
+/// Caché compartida de productos con búsqueda O(1) por ID y código.
 /// Evita re-descargar el inventario en cada escaneo y acelera web/iOS.
 class InventarioService {
   InventarioService._();
@@ -20,8 +20,18 @@ class InventarioService {
   String _sede = 'sanare';
   double _limiteGlobal = 5;
   DateTime? _ultimaCarga;
+  DateTime? _ultimaCargaRed;
   Future<bool>? _enCarga;
   Timer? _refrescoTimer;
+  bool _recargando = false;
+
+  // Última versión del catálogo publicada por la sincronización.
+  // Si coincide con la que tenemos cargada, no hace falta releer `productos`.
+  String? _versionLocal;
+
+  static const String _kVersionPrefBase = 'catalogo_version';
+  static const Duration _kIntervaloChequeo = Duration(minutes: 5);
+  static const Duration _kFallbackRecarga = Duration(minutes: 15);
 
   String get sede => _sede;
   double get limiteGlobal => _limiteGlobal;
@@ -62,34 +72,60 @@ class InventarioService {
     await cargarConfigBase();
 
     try {
-      final results = await Future.wait<Object?>([
+      final resultados = await Future.wait<Object?>([
         FirebaseFirestore.instance
             .collection('configuracion')
             .doc('sistema')
             .get()
             .timeout(const Duration(seconds: 8)),
-        _getProductosCacheFirst(),
-      ]).timeout(const Duration(seconds: 14));
+        FirebaseFirestore.instance
+            .collection('configuracion')
+            .doc('catalogo_sync')
+            .get()
+            .timeout(const Duration(seconds: 8)),
+      ]).timeout(const Duration(seconds: 12));
 
-      final configSnap = results[0] as DocumentSnapshot<Map<String, dynamic>>?;
-      final productosSnap = results[1] as QuerySnapshot<Map<String, dynamic>>?;
+      final configSnap =
+          resultados[0] as DocumentSnapshot<Map<String, dynamic>>;
+      final versionSnap =
+          resultados[1] as DocumentSnapshot<Map<String, dynamic>>;
 
-      final configData = configSnap?.data();
+      final configData = configSnap.data();
       if (configData != null && configData.containsKey('limite_stock_global')) {
-        _limiteGlobal =
-            ((configData['limite_stock_global'] ?? 5) as num).toDouble();
+        _limiteGlobal = ((configData['limite_stock_global'] ?? 5) as num)
+            .toDouble();
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setDouble('limite_stock_global', _limiteGlobal);
         } catch (_) {}
       }
 
-      if (productosSnap != null) {
-        _aplicarSnapshot(productosSnap);
-        await _guardarEnPrefs(productosSnap);
-      }
+      final prefs = await SharedPreferences.getInstance();
+      final dataVersion = versionSnap.exists ? versionSnap.data() : null;
+      final versionRemota = dataVersion != null
+          ? dataVersion['version']?.toString()
+          : null;
+      final versionGuardada = prefs.getString('${_kVersionPrefBase}_$_sede');
+      _versionLocal = versionGuardada;
 
       if (!listo) await _cargarDesdePrefs();
+
+      final alDia =
+          versionRemota != null && versionGuardada == versionRemota && listo;
+
+      if (alDia) {
+        // La sincronización no cambió el catálogo desde la última carga:
+        // servimos la caché local sin releer toda la colección.
+        _versionLocal = versionRemota;
+      } else {
+        // Caché local del dispositivo (cero lecturas): respuesta inmediata.
+        if (!listo) await _cargarDesdeFirestoreCache();
+        if (listo) {
+          unawaited(_recargarDesdeRed(versionRemota));
+        } else {
+          await _recargarDesdeRed(versionRemota);
+        }
+      }
 
       _programarRefresco();
       return listo;
@@ -100,35 +136,76 @@ class InventarioService {
     }
   }
 
-  Future<QuerySnapshot<Map<String, dynamic>>> _getProductosCacheFirst() async {
-    final col = FirebaseFirestore.instance.collection('productos');
+  /// Caché local de Firestore: no genera lecturas facturables.
+  Future<void> _cargarDesdeFirestoreCache() async {
     try {
-      final cache = await col
+      final cache = await FirebaseFirestore.instance
+          .collection('productos')
           .get(const GetOptions(source: Source.cache))
           .timeout(const Duration(seconds: 4));
-      if (cache.docs.isNotEmpty) {
-        unawaited(
-          col
-              .get()
-              .timeout(const Duration(seconds: 12))
-              .then((red) {
-                if (red.docs.isNotEmpty) {
-                  _aplicarSnapshot(red);
-                  _guardarEnPrefs(red);
-                }
-              })
-              .catchError((_) {}),
-        );
-        return cache;
-      }
+      if (cache.docs.isNotEmpty) _aplicarSnapshot(cache);
     } catch (_) {}
-    return col.get().timeout(const Duration(seconds: 12));
+  }
+
+  /// Recarga `productos` desde la red y guarda la versión asociada.
+  Future<void> _recargarDesdeRed(String? version) async {
+    if (_recargando) return;
+    _recargando = true;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('productos')
+          .get()
+          .timeout(const Duration(seconds: 15));
+      if (snap.docs.isNotEmpty) {
+        _aplicarSnapshot(snap);
+        await _guardarEnPrefs(snap);
+        _ultimaCargaRed = DateTime.now();
+        if (version != null) {
+          _versionLocal = version;
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('${_kVersionPrefBase}_$_sede', version);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {
+      if (!listo) await _cargarDesdePrefs();
+    } finally {
+      _recargando = false;
+    }
+  }
+
+  /// Compara solo el documento de versión de sincronización (una lectura).
+  /// Si el catálogo cambió, recarga; si aún no hay versión publicada,
+  /// recarga todo como máximo cada 15 minutos.
+  Future<void> _chequearVersion() async {
+    if (_recargando) return;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('configuracion')
+          .doc('catalogo_sync')
+          .get()
+          .timeout(const Duration(seconds: 8));
+
+      if (snap.exists) {
+        final version = snap.data()?['version']?.toString();
+        if (version != null && version != _versionLocal) {
+          await _recargarDesdeRed(version);
+        }
+        return;
+      }
+
+      final sinVersion =
+          _ultimaCargaRed == null ||
+          DateTime.now().difference(_ultimaCargaRed!) >= _kFallbackRecarga;
+      if (sinVersion) await _recargarDesdeRed(null);
+    } catch (_) {}
   }
 
   void _programarRefresco() {
     _refrescoTimer?.cancel();
-    _refrescoTimer = Timer.periodic(const Duration(minutes: 5), (_) {
-      unawaited(cargar(forzar: true, maxAge: Duration.zero));
+    _refrescoTimer = Timer.periodic(_kIntervaloChequeo, (_) {
+      unawaited(_chequearVersion());
     });
   }
 
@@ -158,6 +235,13 @@ class InventarioService {
         codigosAdicionales: data['codigos_adicionales'] != null
             ? List<String>.from(data['codigos_adicionales'])
             : const [],
+        presentacionesCatalogo: data['presentaciones_catalogo'] is List
+            ? List<Map<String, dynamic>>.from(
+                (data['presentaciones_catalogo'] as List).map(
+                  (item) => Map<String, dynamic>.from(item as Map),
+                ),
+              )
+            : const [],
         unidadesAlternas: data['unidades_alternas'] != null
             ? List<Map<String, dynamic>>.from(data['unidades_alternas'])
             : const [],
@@ -176,9 +260,7 @@ class InventarioService {
     }
   }
 
-  Future<void> _guardarEnPrefs(
-    QuerySnapshot<Map<String, dynamic>> snap,
-  ) async {
+  Future<void> _guardarEnPrefs(QuerySnapshot<Map<String, dynamic>> snap) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = snap.docs.map((d) {
@@ -199,6 +281,7 @@ class InventarioService {
           'seVendePorPeso': data['seVendePorPeso'] ?? false,
           'stockVisible': disp.stockVisible,
           'codigos_adicionales': data['codigos_adicionales'] ?? [],
+          'presentaciones_catalogo': data['presentaciones_catalogo'] ?? [],
           'unidades_alternas': data['unidades_alternas'] ?? [],
           if (data['paso'] != null) 'paso': data['paso'],
         };

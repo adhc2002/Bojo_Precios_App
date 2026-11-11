@@ -6,6 +6,8 @@ import '../../../models/producto.dart';
 
 class MarketProductCard extends StatelessWidget {
   final Producto producto;
+  final String? presentacionActiva;
+  final VoidCallback onTapPresentacion;
   final double cantidad;
   final bool esFavorito;
   final Color surface;
@@ -24,6 +26,8 @@ class MarketProductCard extends StatelessWidget {
   const MarketProductCard({
     super.key,
     required this.producto,
+    this.presentacionActiva,
+    required this.onTapPresentacion,
     required this.cantidad,
     required this.esFavorito,
     required this.surface,
@@ -42,6 +46,15 @@ class MarketProductCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final presentaciones = producto.presentacionesDisponibles;
+    final presentacionSeleccionada = producto.presentacionPorCodigo(
+      presentacionActiva,
+    );
+    final imagenSeleccionada =
+        presentacionSeleccionada['imageUrl']?.toString().trim() ?? '';
+    final imageUrl = imagenSeleccionada.isNotEmpty
+        ? imagenSeleccionada
+        : producto.imageUrl;
     final bool sinLimite = producto.stockIlimitado;
     final bool agotado = !sinLimite && producto.stockVisible <= 0;
     final stockLabel = sinLimite
@@ -86,7 +99,9 @@ class MarketProductCard extends StatelessWidget {
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: onTapExacto,
+                      onTap: presentaciones.length > 1
+                          ? onTapPresentacion
+                          : onTapExacto,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(18),
                         child: Stack(
@@ -94,8 +109,8 @@ class MarketProductCard extends StatelessWidget {
                           children: [
                             Container(color: primary.withValues(alpha: .06)),
                             CachedNetworkImage(
-                              imageUrl: producto.imageUrl.isNotEmpty
-                                  ? producto.imageUrl
+                              imageUrl: imageUrl.isNotEmpty
+                                  ? imageUrl
                                   : 'https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=500',
                               fit: BoxFit.cover,
                               memCacheWidth: 400,
@@ -197,6 +212,27 @@ class MarketProductCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (presentaciones.length > 1)
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Material(
+                          color: Colors.black.withValues(alpha: .58),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: onTapPresentacion,
+                            child: const Padding(
+                              padding: EdgeInsets.all(7),
+                              child: Icon(
+                                Icons.view_carousel_rounded,
+                                color: Colors.white,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     Positioned(
                       left: 6,
                       bottom: -12,
@@ -347,7 +383,11 @@ class MarketProductCard extends StatelessWidget {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.add_rounded, size: 13, color: primary),
+                                Icon(
+                                  Icons.add_rounded,
+                                  size: 13,
+                                  color: primary,
+                                ),
                                 const SizedBox(width: 3),
                                 Text(
                                   'AÑADIR',

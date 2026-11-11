@@ -110,7 +110,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
 
   List<Map<String, dynamic>> get _itemsActivos {
     final lista = <Map<String, dynamic>>[];
-    widget.carritoOriginal.forEach((id, cantidad) {
+    widget.carritoOriginal.forEach((cartKey, cantidad) {
+      final id = MemoriaApp.productoIdDeClave(cartKey);
       final p = widget.inventarioCompleto.firstWhere(
         (prod) => prod.id == id,
         orElse: () => Producto(
@@ -124,7 +125,17 @@ class _CarritoScreenState extends State<CarritoScreen> {
           seVendePorPeso: false,
         ),
       );
-      if (p.id != '0') lista.add({'producto': p, 'cantidad': cantidad});
+      if (p.id != '0') {
+        final presentation = p.presentacionPorCodigo(
+          MemoriaApp.codigoPresentacionDeClave(cartKey),
+        );
+        lista.add({
+          'producto': p,
+          'cantidad': cantidad,
+          'cartKey': cartKey,
+          'presentacion': presentation,
+        });
+      }
     });
     return lista;
   }
@@ -155,14 +166,19 @@ class _CarritoScreenState extends State<CarritoScreen> {
       final step = p.pasoEfectivo;
       if (sumar) {
         final propuesta = redondearCantidad(current + step);
-        if (p.stockIlimitado || propuesta <= p.stockVisible) {
+        final totalOtro = MemoriaApp.cantidadProducto(p.id) - current;
+        if (p.stockIlimitado || totalOtro + propuesta <= p.stockVisible) {
           widget.carritoOriginal[idProducto] = propuesta;
-        } else if (current < p.stockVisible) {
-          widget.carritoOriginal[idProducto] = redondearCantidad(p.stockVisible);
+        } else if (totalOtro < p.stockVisible) {
+          widget.carritoOriginal[idProducto] = redondearCantidad(
+            p.stockVisible - totalOtro,
+          );
         }
       } else {
         if (current > step) {
-          widget.carritoOriginal[idProducto] = redondearCantidad(current - step);
+          widget.carritoOriginal[idProducto] = redondearCantidad(
+            current - step,
+          );
         } else {
           widget.carritoOriginal.remove(idProducto);
         }
@@ -616,6 +632,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
                       item['producto'] as Producto,
                       item['cantidad'] as double,
                       index,
+                      item['cartKey'] as String,
+                      item['presentacion'] as Map<String, dynamic>,
                     );
                   }, childCount: _itemsActivos.length),
                 ),
@@ -927,7 +945,13 @@ class _CarritoScreenState extends State<CarritoScreen> {
     );
   }
 
-  Widget _buildModernProduct(Producto p, double cant, int index) {
+  Widget _buildModernProduct(
+    Producto p,
+    double cant,
+    int index,
+    String cartKey,
+    Map<String, dynamic> presentacion,
+  ) {
     final primaryText = _esModoOscuro ? Colors.white : _ink;
     final secondaryText = _esModoOscuro
         ? Colors.white54
@@ -942,14 +966,15 @@ class _CarritoScreenState extends State<CarritoScreen> {
         final double factor = (ua['factor'] as num).toDouble();
         if (cant > 0 && cant % factor == 0 && cant >= factor) {
           final numBultos = (cant / factor).toInt();
-          bultoInfo = '$numBultos x ${ua['nombre']} (${factor.toInt()} ${p.unidad})';
+          bultoInfo =
+              '$numBultos x ${ua['nombre']} (${factor.toInt()} ${p.unidad})';
           break;
         }
       }
     }
 
     return Dismissible(
-      key: ValueKey('cart_${p.id}'),
+      key: ValueKey('cart_$cartKey'),
       direction: DismissDirection.endToStart,
       confirmDismiss: (_) async => true,
       background: Container(
@@ -966,7 +991,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
           size: 25,
         ),
       ),
-      onDismissed: (_) => _eliminarProductoCompleto(p.id),
+      onDismissed: (_) => _eliminarProductoCompleto(cartKey),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
         child:
@@ -978,7 +1003,10 @@ class _CarritoScreenState extends State<CarritoScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      _buildProductImage(p),
+                      _buildProductImage(
+                        p,
+                        presentacion['imageUrl']?.toString() ?? '',
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -995,6 +1023,17 @@ class _CarritoScreenState extends State<CarritoScreen> {
                                 color: primaryText,
                               ),
                             ),
+                            Text(
+                              presentacion['nombre']?.toString() ??
+                                  p.unidadVenta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.dmSans(
+                                fontSize: 10,
+                                color: secondaryText,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                             if (bultoInfo.isNotEmpty) ...[
                               const SizedBox(height: 3),
                               Container(
@@ -1003,7 +1042,9 @@ class _CarritoScreenState extends State<CarritoScreen> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: _colorSecundario.withValues(alpha: 0.08),
+                                  color: _colorSecundario.withValues(
+                                    alpha: 0.08,
+                                  ),
                                   borderRadius: BorderRadius.circular(5),
                                 ),
                                 child: Text(
@@ -1031,7 +1072,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    '${_formatQuantity(cant)} ${p.unidadVenta}',
+                                    '${_formatQuantity(cant)} ${presentacion['nombre']}',
                                     style: GoogleFonts.dmSans(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w800,
@@ -1042,7 +1083,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
                                 const SizedBox(width: 7),
                                 Flexible(
                                   child: Text(
-                                    'Bs. ${_formatMoney(unitPrice)} / ${p.unidadVenta}',
+                                    'Bs. ${_formatMoney(unitPrice)} / ${presentacion['nombre']}',
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.dmSans(
                                       fontSize: 9.5,
@@ -1066,7 +1107,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      _buildQuantityControl(p, cant),
+                      _buildQuantityControl(p, cant, cartKey),
                     ],
                   ),
                 )
@@ -1082,7 +1123,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
     );
   }
 
-  Widget _buildProductImage(Producto p) {
+  Widget _buildProductImage(Producto p, String imageUrl) {
     final fallback = p.categoria.toLowerCase().contains('fruta')
         ? const Color(0xFFFFF0E6)
         : const Color(0xFFEFF7F0);
@@ -1095,14 +1136,14 @@ class _CarritoScreenState extends State<CarritoScreen> {
         borderRadius: BorderRadius.circular(22),
       ),
       clipBehavior: Clip.antiAlias,
-      child: p.imageUrl.isEmpty
+      child: imageUrl.isEmpty
           ? Icon(
               Icons.eco_rounded,
               color: _colorPrimario.withValues(alpha: .45),
               size: 31,
             )
           : CachedNetworkImage(
-              imageUrl: p.imageUrl,
+              imageUrl: imageUrl,
               fit: BoxFit.cover,
               placeholder: (_, __) => Center(
                 child: SizedBox(
@@ -1123,7 +1164,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
     );
   }
 
-  Widget _buildQuantityControl(Producto p, double cant) {
+  Widget _buildQuantityControl(Producto p, double cant, String cartKey) {
     final bg = _esModoOscuro
         ? Colors.white.withValues(alpha: .06)
         : const Color(0xFFF3F6F3);
@@ -1140,7 +1181,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
           _qtyButton(
             Icons.add_rounded,
             text,
-            () => _modificarCantidad(p.id, p, true),
+            () => _modificarCantidad(cartKey, p, true),
           ),
           SizedBox(
             height: 28,
@@ -1159,10 +1200,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
             cant <= p.pasoEfectivo
                 ? Icons.delete_outline_rounded
                 : Icons.remove_rounded,
-            cant <= p.pasoEfectivo
-                ? const Color(0xFFE85C5C)
-                : _colorSecundario,
-            () => _modificarCantidad(p.id, p, false),
+            cant <= p.pasoEfectivo ? const Color(0xFFE85C5C) : _colorSecundario,
+            () => _modificarCantidad(cartKey, p, false),
           ),
         ],
       ),
@@ -1692,7 +1731,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
           itemsActivos: _itemsActivos,
           totalBs: _totalBolivares,
           totalUsd: _totalDolares,
-          onOrdenCompletada: () => setState(() => widget.carritoOriginal.clear()),
+          onOrdenCompletada: () =>
+              setState(() => widget.carritoOriginal.clear()),
         ),
       ),
     );
@@ -1708,7 +1748,8 @@ class _CarritoScreenState extends State<CarritoScreen> {
           itemsActivos: _itemsActivos,
           totalBs: _totalBolivares,
           totalUsd: _totalDolares,
-          onOrdenCompletada: () => setState(() => widget.carritoOriginal.clear()),
+          onOrdenCompletada: () =>
+              setState(() => widget.carritoOriginal.clear()),
         ),
       ),
     );
