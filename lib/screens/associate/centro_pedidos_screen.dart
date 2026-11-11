@@ -63,6 +63,7 @@ class _CentroPedidosScreenState extends State<CentroPedidosScreen>
   late final TabController _tabs;
   final PedidoService _service = PedidoService();
   String _socioId = '';
+  String _socioNombre = 'Socio';
   bool _loadingUser = true;
 
   static const _labels = [
@@ -103,6 +104,7 @@ class _CentroPedidosScreenState extends State<CentroPedidosScreen>
     if (!mounted) return;
     setState(() {
       _socioId = session.socioId;
+      _socioNombre = session.socioNombre.isNotEmpty ? session.socioNombre : 'Socio';
       _loadingUser = false;
     });
   }
@@ -489,10 +491,81 @@ class _CentroPedidosScreenState extends State<CentroPedidosScreen>
     }
   }
 
+  Future<void> _cancelarPedido(Map<String, dynamic> order) async {
+    final ctrl = TextEditingController();
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Cancelar pedido',
+          style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '¿Cancelar esta orden? Úsalo para pedidos duplicados o enviados por error.',
+              style: GoogleFonts.dmSans(color: _textMuted, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              maxLines: 2,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Motivo (ej: pedido duplicado)...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancelar pedido'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmado != true) return;
+
+    try {
+      await _service.cancelarPedido(
+        pedidoId: (order['id'] ?? '').toString(),
+        motivo: ctrl.text.trim().isEmpty
+            ? 'Cancelado desde Centro de Pedidos'
+            : ctrl.text.trim(),
+        usuarioId: _socioId,
+        usuarioNombre: _socioNombre,
+      );
+      if (mounted) _snack('Pedido cancelado.', backgroundColor: Colors.redAccent);
+    } catch (e) {
+      if (mounted) {
+        _snack(
+          e.toString().replaceFirst('Exception: ', ''),
+          backgroundColor: Colors.redAccent,
+        );
+      }
+    }
+  }
+
   void _mostrarDetalle(Map<String, dynamic> order) {
     final productos = (order['items'] is List)
         ? List<dynamic>.from(order['items'] as List)
         : <dynamic>[];
+    final estadoDetalle = _normalized(order);
+    final cancelable = estadoDetalle != PedidoEstado.cancelado.name &&
+        estadoDetalle != PedidoEstado.finalizado.name &&
+        estadoDetalle != PedidoEstado.entregado.name;
 
     showModalBottomSheet<void>(
       context: context,
@@ -654,6 +727,22 @@ class _CentroPedidosScreenState extends State<CentroPedidosScreen>
                   ),
                 ],
               ),
+              if (cancelable) ...[
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _cancelarPedido(order),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: const BorderSide(color: Colors.red),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('CANCELAR PEDIDO'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

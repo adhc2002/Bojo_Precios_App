@@ -124,6 +124,7 @@ class _AdminFlujoCajaScreenState extends State<AdminFlujoCajaScreen> {
           double transferenciaBs = 0;
           double efectivoBs = 0;
           double efectivoUsd = 0;
+          double puntoBs = 0;
           double deliveryBs = 0;
           for (final d in pedidos) {
             final amountBs =
@@ -141,6 +142,8 @@ class _AdminFlujoCajaScreenState extends State<AdminFlujoCajaScreen> {
               } else {
                 efectivoBs += amountBs;
               }
+            } else if (metodo == 'punto') {
+              puntoBs += amountBs;
             }
             if (d['tipo']?.toString() == TipoPedido.delivery.name) {
               deliveryBs += ((d['delivery_costo_usd'] ?? 0) as num).toDouble();
@@ -205,6 +208,11 @@ class _AdminFlujoCajaScreenState extends State<AdminFlujoCajaScreen> {
                   'Efectivo USD',
                   '\$${efectivoUsd.toStringAsFixed(2)}',
                   Icons.attach_money_rounded,
+                ),
+                _stat(
+                  'Punto en sede',
+                  'Bs. ${puntoBs.toStringAsFixed(2)}',
+                  Icons.point_of_sale_rounded,
                 ),
                 _stat(
                   'Delivery cargado',

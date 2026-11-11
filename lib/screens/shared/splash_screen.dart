@@ -63,6 +63,19 @@ class _SplashScreenState extends State<SplashScreen>
       intentos++;
     }
 
+    // Web: procesar el retorno de signInWithRedirect() de Google Sign-In.
+    // Sin esto, cuando el popup está bloqueado y se usa redirect, la sesión
+    // de Google queda sin procesar y "no deja iniciar sesión".
+    if (kIsWeb && !session.isLoggedIn) {
+      try {
+        await session
+            .procesarRedirectGoogle()
+            .timeout(const Duration(seconds: 12));
+      } catch (e) {
+        debugPrint('Splash: error procesando redirect Google: $e');
+      }
+    }
+
     // Mínimo 1500ms para que se vea la animación
     await Future.delayed(const Duration(milliseconds: 1500));
     _navegarSiguientePantalla();

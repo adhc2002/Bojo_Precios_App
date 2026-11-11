@@ -6,10 +6,18 @@ class ItemPedido {
   final String? imagen;
   final double cantidad;
   final double precioBs;
+  final String? presentacionCodigo;
+  final String? presentacionNombre;
+  final List<Map<String, dynamic>> presentacionesDisponibles;
   String estado; // pendiente, preparado, faltante
   double cantidadPreparada;
   String? motivoFaltante;
   double? montoReembolso;
+  String incidenciaEstado;
+  bool incidenciaNotificada;
+  String? motivoIncidencia;
+  Map<String, dynamic>? propuestaSustitucion;
+  String? respuestaCliente;
 
   ItemPedido({
     required this.productoId,
@@ -17,10 +25,18 @@ class ItemPedido {
     this.imagen,
     required this.cantidad,
     required this.precioBs,
+    this.presentacionCodigo,
+    this.presentacionNombre,
+    this.presentacionesDisponibles = const [],
     this.estado = 'pendiente',
     this.cantidadPreparada = 0,
     this.motivoFaltante,
     this.montoReembolso,
+    this.incidenciaEstado = 'ninguna',
+    this.incidenciaNotificada = false,
+    this.motivoIncidencia,
+    this.propuestaSustitucion,
+    this.respuestaCliente,
   });
 
   double get subtotalBs => cantidad * precioBs;
@@ -32,10 +48,18 @@ class ItemPedido {
       'imagen': imagen,
       'cantidad': cantidad,
       'precio_bs': precioBs,
+      'presentacion_codigo': presentacionCodigo,
+      'presentacion_nombre': presentacionNombre,
+      'presentaciones_disponibles': presentacionesDisponibles,
       'estado': estado,
       'cantidad_preparada': cantidadPreparada,
       'motivo_faltante': motivoFaltante,
       'monto_reembolso': montoReembolso,
+      'incidencia_estado': incidenciaEstado,
+      'incidencia_notificada': incidenciaNotificada,
+      'motivo_incidencia': motivoIncidencia,
+      'propuesta_sustitucion': propuestaSustitucion,
+      'respuesta_cliente': respuestaCliente,
     };
   }
 
@@ -46,10 +70,26 @@ class ItemPedido {
       imagen: map['imagen'],
       cantidad: (map['cantidad'] ?? 0).toDouble(),
       precioBs: (map['precio_bs'] ?? 0).toDouble(),
+      presentacionCodigo: map['presentacion_codigo']?.toString(),
+      presentacionNombre: map['presentacion_nombre']?.toString(),
+      presentacionesDisponibles: map['presentaciones_disponibles'] is List
+          ? List<Map<String, dynamic>>.from(
+              (map['presentaciones_disponibles'] as List).map(
+                (e) => Map<String, dynamic>.from(e as Map),
+              ),
+            )
+          : const [],
       estado: map['estado'] ?? 'pendiente',
       cantidadPreparada: (map['cantidad_preparada'] ?? 0).toDouble(),
       motivoFaltante: map['motivo_faltante'],
       montoReembolso: (map['monto_reembolso'] ?? 0).toDouble(),
+      incidenciaEstado: map['incidencia_estado']?.toString() ?? 'ninguna',
+      incidenciaNotificada: map['incidencia_notificada'] == true,
+      motivoIncidencia: map['motivo_incidencia']?.toString(),
+      propuestaSustitucion: map['propuesta_sustitucion'] is Map
+          ? Map<String, dynamic>.from(map['propuesta_sustitucion'] as Map)
+          : null,
+      respuestaCliente: map['respuesta_cliente']?.toString(),
     );
   }
 }
@@ -89,7 +129,8 @@ class Faltante {
       cantidadSolicitada: (map['cantidad_solicitada'] ?? 0).toDouble(),
       motivo: map['motivo'] ?? '',
       montoReembolso: (map['monto_reembolso'] ?? 0).toDouble(),
-      fechaRegistro: (map['fecha_registro'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      fechaRegistro:
+          (map['fecha_registro'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 }

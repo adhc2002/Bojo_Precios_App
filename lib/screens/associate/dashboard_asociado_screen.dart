@@ -103,7 +103,6 @@ class _DashboardAsociadoScreenState extends State<DashboardAsociadoScreen> {
           .collection('asociados')
           .doc(_idAsociado)
           .update({
-            'delivery.habilitado': true,
             'delivery.disponible': disponible,
             'delivery.ultimo_estado': disponible
                 ? 'disponible'

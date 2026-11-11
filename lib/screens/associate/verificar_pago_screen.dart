@@ -150,6 +150,79 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
     );
   }
 
+  void _dialogoCancelar() {
+    final controller = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Cancelar pedido',
+          style: GoogleFonts.dmSans(fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '¿Cancelar esta orden? Úsalo para pedidos duplicados o enviados por error.',
+              style: GoogleFonts.dmSans(color: _muted, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 2,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Motivo (ej: pedido duplicado)...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _cancelar(controller.text.trim());
+            },
+            child: const Text('Cancelar pedido'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _cancelar(String motivo) async {
+    if (_busy) return;
+    if (_socioId.isEmpty) {
+      _snack('No se encontró la sesión del socio.', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _service.cancelarPedido(
+        pedidoId: widget.pedido.id!,
+        motivo: motivo.isEmpty ? 'Cancelado por el socio' : motivo,
+        usuarioId: _socioId,
+        usuarioNombre: _socioNombre,
+      );
+      if (!mounted) return;
+      _snack('Pedido cancelado.', error: true);
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) _snack('No se pudo cancelar: ${_cleanError(e)}', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _snack(String message, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -199,6 +272,8 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
   Widget build(BuildContext context) {
     final p = widget.pedido;
     final transferencia = p.metodoPago == 'transferencia';
+    final efectivo = p.metodoPago == 'efectivo';
+    final punto = p.metodoPago == 'punto';
 
     return Scaffold(
       backgroundColor: _bg,
@@ -259,7 +334,7 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
                     ],
                   ),
                   const Divider(height: 26),
-                  _row('Método', transferencia ? 'Transferencia' : 'Efectivo'),
+                  _row('Método', p.nombreMetodoPago),
                   _row('Total Bs.', 'Bs. ${p.totalFinalBs.toStringAsFixed(2)}'),
                   _row('Total USD', '\$${p.totalFinalUsd.toStringAsFixed(2)}'),
                 ],
@@ -306,7 +381,7 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
                   ],
                 ),
               )
-            else
+            else if (efectivo)
               _box(
                 Column(
                   children: [
@@ -320,6 +395,17 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
                       '\$${p.vueltoRequerido.toStringAsFixed(2)}',
                     ),
                   ],
+                ),
+              ),
+            if (punto)
+              _box(
+                Text(
+                  'Confirma el pago únicamente después de cobrar con tarjeta en el punto de venta de la sede.',
+                  style: GoogleFonts.dmSans(
+                    color: _text,
+                    height: 1.45,
+                    fontSize: 13,
+                  ),
                 ),
               ),
             _box(
@@ -368,6 +454,20 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _dialogoCancelar,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: const BorderSide(color: Colors.red),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                icon: const Icon(Icons.remove_circle_outline),
+                label: const Text('CANCELAR PEDIDO'),
+              ),
             ),
             const SizedBox(height: 24),
           ],

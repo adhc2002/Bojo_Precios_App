@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
 import '../constants/pedido_estados.dart';
 import '../models/item_pedido.dart';
@@ -10,8 +11,8 @@ import 'notificacion_service.dart';
 
 class PedidoService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
-  late final CollectionReference<Map<String, dynamic>> _pedidosRef =
-      _db.collection('pedidos');
+  late final CollectionReference<Map<String, dynamic>> _pedidosRef = _db
+      .collection('pedidos');
   final NotificacionService _notifService = NotificacionService();
 
   String generarCodigo() {
@@ -23,12 +24,17 @@ class PedidoService {
     return 'MB-$yy$mm$dd-$random';
   }
 
-  String generarCodigoRetiro() =>
-      (Random().nextInt(9000) + 1000).toString();
+  String generarCodigoRetiro() => (Random().nextInt(9000) + 1000).toString();
 
   Map<String, dynamic> _copyData(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = Map<String, dynamic>.from(doc.data() ?? <String, dynamic>{});
-    data['id'] = doc.id;
+    return _normalizarData(
+      Map<String, dynamic>.from(doc.data() ?? <String, dynamic>{}),
+      doc.id,
+    );
+  }
+
+  Map<String, dynamic> _normalizarData(Map<String, dynamic> data, String id) {
+    data['id'] = id;
     data['estado'] = PedidoEstados.normalizarEstadoLegacy(
       data['estado'],
       tipo: data['tipo']?.toString(),
@@ -86,7 +92,11 @@ class PedidoService {
   }) async {
     final docRef = _pedidosRef.doc(pedidoId);
 
-    await _db.runTransaction((transaction) async {
+    // La transacción devuelve los datos ya actualizados para la notificación,
+    // evitando una re-lectura del mismo documento.
+    final dataPost = await _db.runTransaction<Map<String, dynamic>?>((
+      transaction,
+    ) async {
       final snap = await transaction.get(docRef);
       if (!snap.exists) throw Exception('Pedido no encontrado');
 
@@ -98,7 +108,7 @@ class PedidoService {
       );
       final estadoActualNombre = estadoActual.name;
 
-      if (estadoActual == nuevoEstado) return;
+      if (estadoActual == nuevoEstado) return null;
 
       final esLegacy = estadoRaw != estadoActualNameForStored(estadoActual);
       final transicionValida = PedidoEstados.esTransicionValida(
@@ -142,13 +152,19 @@ class PedidoService {
       }
 
       transaction.update(docRef, update);
+
+      // Estado post-update sin volver a leer el documento.
+      final post = Map<String, dynamic>.from(data);
+      post['estado'] = nuevoEstado.name;
+      post['historial'] = historial;
+      post['fecha_actualizacion'] = Timestamp.now();
+      return _normalizarData(post, docRef.id);
     });
 
-    final actualizado = await getPedido(pedidoId);
-    if (actualizado != null) {
+    if (dataPost != null) {
       try {
         await _notificarCambioEstado(
-          pedido: actualizado,
+          pedido: Pedido.fromMap(dataPost),
           nuevoEstado: nuevoEstado,
           observaciones: observaciones,
         );
@@ -190,6 +206,18 @@ class PedidoService {
           titulo: 'Pago rechazado',
           cuerpo: observaciones ?? 'Tu pago no pudo ser verificado.',
           tipo: TipoNotificacion.pagoRechazado,
+          pedidoId: pedidoId,
+          pedidoCodigo: pedidoCodigo,
+        );
+        break;
+      case PedidoEstado.pagoEnVerificacion:
+        await _notifService.crearNotificacion(
+          usuarioId: clienteCedula,
+          usuarioTipo: 'cliente',
+          titulo: 'Pago recibido',
+          cuerpo:
+              'Recibimos el comprobante del pedido #$pedidoCodigo y está en revisión.',
+          tipo: TipoNotificacion.pagoReportado,
           pedidoId: pedidoId,
           pedidoCodigo: pedidoCodigo,
         );
@@ -255,6 +283,19 @@ class PedidoService {
           usuarioTipo: 'cliente',
           titulo: 'Tu pedido va en camino',
           cuerpo: 'El delivery está llevando tu pedido #$pedidoCodigo.',
+          tipo: TipoNotificacion.enRuta,
+          pedidoId: pedidoId,
+          pedidoCodigo: pedidoCodigo,
+        );
+        break;
+      case PedidoEstado.llegoAlDestino:
+        await _notifService.crearNotificacion(
+          usuarioId: clienteCedula,
+          usuarioTipo: 'cliente',
+          titulo: 'El delivery llegó',
+          cuerpo:
+              observaciones ??
+              'El repartidor llegó con tu pedido #$pedidoCodigo.',
           tipo: TipoNotificacion.enRuta,
           pedidoId: pedidoId,
           pedidoCodigo: pedidoCodigo,
@@ -393,7 +434,11 @@ class PedidoService {
     }
 
     // Transacción única: cambia estado + escribe metadatos de verificación.
-    await _db.runTransaction((transaction) async {
+    // Devuelve los datos post-update para reutilizarlos en la notificación
+    // y en la preparación, sin re-leer el documento.
+    final dataPost = await _db.runTransaction<Map<String, dynamic>?>((
+      transaction,
+    ) async {
       final snap = await transaction.get(_pedidosRef.doc(pedidoId));
       if (!snap.exists) throw Exception('Pedido no encontrado');
 
@@ -429,6 +474,7 @@ class PedidoService {
         'observaciones': 'Pago verificado y confirmado',
       });
 
+      final now = Timestamp.now();
       transaction.update(_pedidosRef.doc(pedidoId), {
         'estado': PedidoEstado.pagoConfirmado.name,
         'estado_pago': EstadoPago.confirmado.name,
@@ -438,23 +484,36 @@ class PedidoService {
         'pago_verificado_por_nombre': socioNombre,
         'pago_verificado_en': FieldValue.serverTimestamp(),
       });
+
+      final post = Map<String, dynamic>.from(data);
+      post['estado'] = PedidoEstado.pagoConfirmado.name;
+      post['estado_pago'] = EstadoPago.confirmado.name;
+      post['historial'] = historial;
+      post['fecha_actualizacion'] = now;
+      post['pago_verificado_por_id'] = socioId;
+      post['pago_verificado_por_nombre'] = socioNombre;
+      return _normalizarData(post, pedidoId);
     });
+
+    final pedidoPost = dataPost != null ? Pedido.fromMap(dataPost) : pedido;
 
     // Notificación (non-fatal).
     try {
       await _notificarCambioEstado(
-        pedido: pedido,
+        pedido: pedidoPost,
         nuevoEstado: PedidoEstado.pagoConfirmado,
         observaciones: 'Pago verificado y confirmado',
       );
     } catch (_) {}
 
-    // Preparación automática (non-fatal).
+    // Preparación automática (non-fatal). Reutiliza el pedido ya leído
+    // para no hacer otra lectura del mismo documento.
     try {
       await iniciarPreparacion(
         pedidoId: pedidoId,
         socioId: socioId,
         socioNombre: socioNombre,
+        pedidoCargado: pedidoPost,
       );
     } catch (_) {}
   }
@@ -463,8 +522,9 @@ class PedidoService {
     required String pedidoId,
     required String socioId,
     required String socioNombre,
+    Pedido? pedidoCargado,
   }) async {
-    final pedido = await getPedido(pedidoId);
+    final pedido = pedidoCargado ?? await getPedido(pedidoId);
     if (pedido == null) throw Exception('Pedido no encontrado');
 
     if (pedido.estado == PedidoEstado.preparando) return;
@@ -508,12 +568,14 @@ class PedidoService {
     }
 
     items[itemIndex]['estado'] = estado;
-    items[itemIndex]['cantidad_preparada'] = cantidadPreparada ??
+    items[itemIndex]['cantidad_preparada'] =
+        cantidadPreparada ??
         (estado == ItemEstado.preparado.name
             ? (items[itemIndex]['cantidad'] ?? 0)
             : (items[itemIndex]['cantidad_preparada'] ?? 0));
     items[itemIndex]['motivo_faltante'] = motivoFaltante;
-    items[itemIndex]['monto_reembolso'] = montoReembolso ??
+    items[itemIndex]['monto_reembolso'] =
+        montoReembolso ??
         (estado == ItemEstado.faltante.name
             ? items[itemIndex]['monto_reembolso'] ?? 0
             : 0);
@@ -528,12 +590,26 @@ class PedidoService {
     required String pedidoId,
     required List<ItemPedido> items,
   }) async {
-    final totalReembolso = items.fold<double>(
+    final incidenciasNotificar = items
+        .where(
+          (item) =>
+              item.estado == ItemEstado.faltante.name &&
+              !item.incidenciaNotificada,
+        )
+        .toList();
+    final itemsPersistidos = items.map((item) {
+      if (item.estado == ItemEstado.faltante.name) {
+        item.incidenciaEstado = 'requiere_respuesta_cliente';
+        if (!item.incidenciaNotificada) item.incidenciaNotificada = true;
+      }
+      return item;
+    }).toList();
+    final totalReembolso = itemsPersistidos.fold<double>(
       0,
       (sum, item) => sum + (item.montoReembolso ?? 0),
     );
 
-    final faltantes = items
+    final faltantes = itemsPersistidos
         .where((item) => item.estado == ItemEstado.faltante.name)
         .map(
           (item) => {
@@ -551,13 +627,138 @@ class PedidoService {
         .toList();
 
     await _pedidosRef.doc(pedidoId).update({
-      'items': items.map((i) => i.toMap()).toList(),
+      'items': itemsPersistidos.map((i) => i.toMap()).toList(),
       'faltantes': faltantes,
       'total_reembolso': totalReembolso,
       'estado_reembolso': totalReembolso > 0
           ? EstadoReembolso.pendiente.name
           : EstadoReembolso.ninguno.name,
       'fecha_actualizacion': FieldValue.serverTimestamp(),
+    });
+
+    final pedido = await _pedidosRef.doc(pedidoId).get();
+    final data = pedido.data() ?? {};
+    final clienteCedula = data['cliente_cedula']?.toString() ?? '';
+    if (clienteCedula.isNotEmpty) {
+      for (final item in incidenciasNotificar) {
+        await _notifService.crearNotificacion(
+          usuarioId: clienteCedula,
+          usuarioTipo: 'cliente',
+          titulo: 'Necesitamos tu decisión',
+          cuerpo:
+              '${item.nombre} no está disponible. Entra al pedido para solicitar reembolso o elegir un reemplazo.',
+          tipo: TipoNotificacion.faltante,
+          pedidoId: pedidoId,
+          pedidoCodigo: data['codigo']?.toString(),
+          datosExtra: {'accion': 'resolver_incidencia'},
+        );
+      }
+    }
+  }
+
+  /// El cliente puede enviar una solicitud de reembolso o proponer un artículo
+  /// alternativo. No modifica totales ni confirma el reemplazo: el socio debe
+  /// verificar disponibilidad y, si hay diferencia a favor de Mi Bojó, pago.
+  Future<void> responderIncidencia({
+    required String pedidoId,
+    required int itemIndex,
+    required Map<String, dynamic> respuesta,
+  }) async {
+    final ref = _pedidosRef.doc(pedidoId);
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) throw Exception('Pedido no encontrado');
+      final data = snap.data() ?? {};
+      final items = data['items'];
+      if (items is! List || itemIndex < 0 || itemIndex >= items.length) {
+        throw Exception('El producto de la incidencia ya no está disponible.');
+      }
+      final item = items[itemIndex];
+      if (item is! Map || item['estado'] != ItemEstado.faltante.name) {
+        throw Exception('Esta incidencia ya fue resuelta.');
+      }
+      final raw = data['respuestas_incidencias'];
+      final respuestas = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      final clave = 'item_$itemIndex';
+      final anterior = respuestas[clave];
+      if (anterior is Map && anterior['accion'] != null) {
+        throw Exception('Ya enviaste una respuesta para este producto.');
+      }
+      respuestas[clave] = {...respuesta, 'enviado_en': Timestamp.now()};
+      tx.update(ref, {
+        'respuestas_incidencias': respuestas,
+        'fecha_actualizacion': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Future<void> adjuntarComprobanteDiferencia({
+    required String pedidoId,
+    required int itemIndex,
+    required String imageUrl,
+  }) async {
+    final ref = _pedidosRef.doc(pedidoId);
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      final data = snap.data();
+      if (data == null) throw Exception('Pedido no encontrado.');
+      final raw = data['respuestas_incidencias'];
+      final respuestas = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      final key = 'item_$itemIndex';
+      final current = respuestas[key];
+      if (current is! Map || current['accion'] != 'aceptar_sustitucion') {
+        throw Exception('Primero debes aceptar la sustitución.');
+      }
+      final respuesta = Map<String, dynamic>.from(current);
+      final diferencia = ((respuesta['diferencia_total_bs'] ?? 0) as num)
+          .toDouble();
+      if (diferencia <= 0)
+        throw Exception('Este reemplazo no requiere diferencia.');
+      respuesta['comprobante_diferencia_url'] = imageUrl;
+      respuesta['pago_diferencia_estado'] = 'pendiente_verificacion';
+      respuestas[key] = respuesta;
+      tx.update(ref, {
+        'respuestas_incidencias': respuestas,
+        'fecha_actualizacion': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Future<void> verificarComprobanteDiferencia({
+    required String pedidoId,
+    required int itemIndex,
+    required bool aprobado,
+    required String socioId,
+  }) async {
+    final ref = _pedidosRef.doc(pedidoId);
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      final data = snap.data();
+      if (data == null) throw Exception('Pedido no encontrado.');
+      final raw = data['respuestas_incidencias'];
+      final respuestas = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      final key = 'item_$itemIndex';
+      final current = respuestas[key];
+      if (current is! Map || current['comprobante_diferencia_url'] == null) {
+        throw Exception('El cliente aún no adjunta el comprobante.');
+      }
+      final respuesta = Map<String, dynamic>.from(current);
+      respuesta['pago_diferencia_estado'] = aprobado
+          ? 'verificado'
+          : 'rechazado';
+      respuesta['pago_diferencia_verificado_por'] = socioId;
+      respuesta['pago_diferencia_verificado_en'] = Timestamp.now();
+      respuestas[key] = respuesta;
+      tx.update(ref, {
+        'respuestas_incidencias': respuestas,
+        'fecha_actualizacion': FieldValue.serverTimestamp(),
+      });
     });
   }
 
@@ -636,7 +837,8 @@ class PedidoService {
         .toList();
 
     final todosResueltos = items.every(
-      (i) => (i['estado'] ?? ItemEstado.pendiente.name).toString() !=
+      (i) =>
+          (i['estado'] ?? ItemEstado.pendiente.name).toString() !=
           ItemEstado.pendiente.name,
     );
     if (!todosResueltos) {
@@ -648,9 +850,7 @@ class PedidoService {
       tipo: data['tipo']?.toString(),
     );
     if (actual != PedidoEstado.preparando) {
-      throw Exception(
-        'El pedido no está en preparación (${actual.name}).',
-      );
+      throw Exception('El pedido no está en preparación (${actual.name}).');
     }
 
     await actualizarEstado(
@@ -676,9 +876,139 @@ class PedidoService {
     final pedido = await getPedido(pedidoId);
     if (pedido == null) throw Exception('Pedido no encontrado');
     if (pedido.estado != PedidoEstado.preparado) {
-      throw Exception(
-        'No se puede facturar desde ${pedido.estado.name}.',
-      );
+      throw Exception('No se puede facturar desde ${pedido.estado.name}.');
+    }
+
+    final doc = await _pedidosRef.doc(pedidoId).get();
+    final raw = doc.data() ?? {};
+    final rawItems = raw['items'];
+    final rawReplies = raw['respuestas_incidencias'];
+    final replies = rawReplies is Map
+        ? Map<String, dynamic>.from(rawReplies)
+        : <String, dynamic>{};
+    var totalReembolsoAjustado = 0.0;
+    var diferenciaPorCobrar = 0.0;
+    var hayIncidencias = false;
+    final itemsFinales = <Map<String, dynamic>>[];
+    if (rawItems is List) {
+      for (var index = 0; index < rawItems.length; index++) {
+        final rawItem = rawItems[index];
+        if (rawItem is! Map) continue;
+        final itemMap = Map<String, dynamic>.from(rawItem);
+        if (itemMap['estado'] != ItemEstado.faltante.name) {
+          itemsFinales.add(itemMap);
+          continue;
+        }
+        hayIncidencias = true;
+        final response = replies['item_$index'];
+        if (response is! Map || response['accion'] == null) {
+          throw Exception(
+            'Falta la respuesta del cliente para ${rawItem['nombre'] ?? 'un producto'}.',
+          );
+        }
+        final prepared = ((rawItem['cantidad_preparada'] ?? 0) as num)
+            .toDouble();
+        final requested = ((rawItem['cantidad'] ?? 0) as num).toDouble();
+        final missingQty = (requested - prepared)
+            .clamp(0, requested)
+            .toDouble();
+        final unitPrice = ((rawItem['precio_bs'] ?? 0) as num).toDouble();
+        final originalMissingTotal = unitPrice * missingQty;
+        if (response['accion'] == 'reembolso') {
+          totalReembolsoAjustado += originalMissingTotal;
+          itemsFinales.add(itemMap);
+        } else if (response['accion'] == 'aceptar_sustitucion') {
+          final proposal = rawItem['propuesta_sustitucion'];
+          if (proposal is! Map)
+            throw Exception(
+              'No existe una sustitución propuesta para ${rawItem['nombre']}.',
+            );
+          final difference = ((proposal['diferencia_total_bs'] ?? 0) as num)
+              .toDouble();
+          if (difference > 0) {
+            if (response['comprobante_diferencia_url'] == null ||
+                response['pago_diferencia_estado'] != 'verificado') {
+              throw Exception(
+                'Falta verificar el comprobante de la diferencia de ${rawItem['nombre']}.',
+              );
+            }
+            diferenciaPorCobrar += difference;
+          } else {
+            totalReembolsoAjustado += -difference;
+          }
+          final preparedQty = (requested - missingQty)
+              .clamp(0, requested)
+              .toDouble();
+          final replacement = Map<String, dynamic>.from(proposal);
+          final replacementLine = <String, dynamic>{
+            ...itemMap,
+            'producto_id': replacement['producto_id'] ?? itemMap['producto_id'],
+            'nombre': replacement['nombre'] ?? itemMap['nombre'],
+            'imagen': replacement['imagen'] ?? itemMap['imagen'],
+            'cantidad': missingQty,
+            'precio_bs': replacement['precio_bs'] ?? itemMap['precio_bs'],
+            'presentacion_codigo': replacement['presentacion_codigo'],
+            'presentacion_nombre': replacement['presentacion_nombre'],
+            'estado': ItemEstado.preparado.name,
+            'cantidad_preparada': missingQty,
+            'motivo_faltante': null,
+            'monto_reembolso': 0,
+            'propuesta_sustitucion': null,
+          };
+          if (preparedQty > 0) {
+            itemMap['cantidad'] = preparedQty;
+            itemMap['cantidad_preparada'] = preparedQty;
+            itemMap['estado'] = ItemEstado.preparado.name;
+            itemMap['motivo_faltante'] = null;
+            itemMap['monto_reembolso'] = 0;
+            itemMap['propuesta_sustitucion'] = null;
+            itemsFinales.add(itemMap);
+            itemsFinales.add(replacementLine);
+          } else {
+            replacementLine['cantidad'] = requested;
+            replacementLine['cantidad_preparada'] = requested;
+            itemsFinales.add(replacementLine);
+          }
+        } else {
+          throw Exception(
+            'La respuesta del cliente para ${rawItem['nombre']} no es válida.',
+          );
+        }
+      }
+    }
+
+    final totalFinal =
+        (pedido.totalFinalBs - totalReembolsoAjustado + diferenciaPorCobrar)
+            .clamp(0, double.infinity)
+            .toDouble();
+    if (hayIncidencias) {
+      final faltantesFinales = itemsFinales
+          .where((item) => item['estado'] == ItemEstado.faltante.name)
+          .map((item) {
+            final cantidad = ((item['cantidad'] ?? 0) as num).toDouble();
+            final preparada = ((item['cantidad_preparada'] ?? 0) as num)
+                .toDouble();
+            return <String, dynamic>{
+              'producto_id': item['producto_id'],
+              'nombre': item['nombre'],
+              'cantidad_solicitada': cantidad,
+              'cantidad_faltante': (cantidad - preparada).clamp(0, cantidad),
+              'motivo': item['motivo_faltante'] ?? 'Otro',
+              'monto_reembolso': item['monto_reembolso'] ?? 0,
+              'fecha_registro': Timestamp.now(),
+            };
+          })
+          .toList();
+      await _pedidosRef.doc(pedidoId).update({
+        'items': itemsFinales,
+        'faltantes': faltantesFinales,
+        'total_reembolso': totalReembolsoAjustado,
+        'estado_reembolso': totalReembolsoAjustado > 0
+            ? EstadoReembolso.pendiente.name
+            : EstadoReembolso.ninguno.name,
+        'total_final_bs': totalFinal,
+        'fecha_actualizacion': FieldValue.serverTimestamp(),
+      });
     }
 
     await _pedidosRef.doc(pedidoId).update({
@@ -706,9 +1036,7 @@ class PedidoService {
     final pedido = await getPedido(pedidoId);
     if (pedido == null) throw Exception('Pedido no encontrado');
     if (pedido.estado != PedidoEstado.procesadoEnCaja) {
-      throw Exception(
-        'No se puede marcar listo desde ${pedido.estado.name}.',
-      );
+      throw Exception('No se puede marcar listo desde ${pedido.estado.name}.');
     }
 
     if (tipo == TipoPedido.delivery) {
@@ -770,93 +1098,16 @@ class PedidoService {
     String? sede,
     String? zona,
   }) async {
-    final snap = await _db.collection('asociados').limit(250).get();
-    final wantedSede = (sede ?? '').trim().toLowerCase();
-    final wantedZona = (zona ?? '').trim().toLowerCase();
-
-    final result = <Map<String, dynamic>>[];
-    for (final doc in snap.docs) {
-      final data = doc.data();
-      if (data['activo'] != true) continue;
-
-      final funciones = data['funciones'] is List
-          ? (data['funciones'] as List)
-              .map((e) => e.toString().trim().toLowerCase())
-              .toList()
-          : <String>[];
-      final delivery = data['delivery'] is Map
-          ? Map<String, dynamic>.from(data['delivery'])
-          : <String, dynamic>{};
-
-      final habilitado = delivery['habilitado'] == true ||
-          funciones.contains('delivery');
-      final disponible = delivery['disponible'] == true;
-      if (!habilitado || !disponible) continue;
-
-      final socioSede = (data['sede'] ?? '').toString().trim().toLowerCase();
-      if (wantedSede.isNotEmpty &&
-          socioSede.isNotEmpty &&
-          socioSede != wantedSede) {
-        continue;
-      }
-
-      final zonaIds = delivery['zona_ids'] is List
-          ? (delivery['zona_ids'] as List)
-              .map((e) => e.toString().trim().toLowerCase())
-              .toList()
-          : <String>[];
-      final zonaNombres = delivery['zonas'] is List
-          ? (delivery['zonas'] as List)
-              .map((e) => e.toString().trim().toLowerCase())
-              .toList()
-          : <String>[];
-
-      if (wantedZona.isNotEmpty && zonaIds.isNotEmpty) {
-        if (zonaIds.contains(wantedZona)) {
-          // La configuración puede guardar directamente el nombre de zona.
-        } else if (!zonaNombres.contains(wantedZona)) {
-          // Resolvemos IDs contra la colección de zonas para soportar el modelo
-          // administrativo actual, donde zona_ids contiene IDs de documentos.
-          final matchedByName = <String>[];
-          try {
-            final zoneSnap = await _db.collection('delivery_zonas').get();
-            for (final zoneDoc in zoneSnap.docs) {
-              final zone = zoneDoc.data();
-              final zoneName = (zone['nombre'] ?? zone['zona'] ?? zone['name'] ?? '')
-                  .toString()
-                  .trim()
-                  .toLowerCase();
-              if (zonaIds.contains(zoneDoc.id.toLowerCase()) &&
-                  zoneName.isNotEmpty) {
-                matchedByName.add(zoneName);
-              }
-            }
-          } catch (_) {
-            // Si no se puede consultar la tabla de zonas, conservamos el filtro por ID.
-          }
-          if (!matchedByName.contains(wantedZona)) continue;
-        }
-      } else if (wantedZona.isNotEmpty &&
-          zonaIds.isEmpty &&
-          zonaNombres.isNotEmpty &&
-          !zonaNombres.contains(wantedZona)) {
-        continue;
-      }
-
-      result.add({
-        'id': doc.id,
-        'nombre': data['nombre']?.toString() ?? 'Sin nombre',
-        'sede': data['sede']?.toString() ?? '',
-        'whatsapp': data['whatsapp']?.toString() ?? '',
-        'vehiculo': delivery['vehiculo']?.toString() ?? '',
-        'placa': delivery['placa']?.toString() ?? '',
-        'zona_ids': zonaIds,
-      });
-    }
-
-    result.sort((a, b) =>
-        a['nombre'].toString().toLowerCase().compareTo(b['nombre'].toString().toLowerCase()));
-    return result;
+    final response = await FirebaseFunctions.instance
+        .httpsCallable('consultarDeliveriesDisponibles')
+        .call({'sede': sede ?? '', 'zona': zona ?? ''});
+    final data = Map<String, dynamic>.from(response.data as Map);
+    final raw = data['deliveries'];
+    if (raw is! List) return <Map<String, dynamic>>[];
+    return raw
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
   }
 
   Future<void> asignarDelivery({
@@ -873,35 +1124,37 @@ class PedidoService {
     }
     if (pedido.estado != PedidoEstado.procesadoEnCaja &&
         pedido.estado != PedidoEstado.asignadoADelivery) {
-      throw Exception('El pedido debe estar procesado en caja para asignar un delivery.');
+      throw Exception(
+        'El pedido debe estar procesado en caja para asignar un delivery.',
+      );
     }
 
-    final current = (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
+    final current =
+        (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
     if (current['delivery_pendiente_asignacion'] != true &&
         pedido.estado != PedidoEstado.asignadoADelivery) {
       throw Exception('El pedido todavía no está listo para asignación.');
     }
 
-    final socioSnap = await _db.collection('asociados').doc(deliveryId).get();
-    if (!socioSnap.exists) throw Exception('Delivery no encontrado.');
-    final socio = socioSnap.data() ?? <String, dynamic>{};
-    final funciones = (socio['funciones'] is List)
-        ? (socio['funciones'] as List).map((e) => e.toString().toLowerCase()).toList()
-        : <String>[];
-    final delivery = socio['delivery'] is Map
-        ? Map<String, dynamic>.from(socio['delivery'])
-        : <String, dynamic>{};
-    final habilitado = delivery['habilitado'] == true || funciones.contains('delivery');
-    final disponible = delivery['disponible'] == true;
-    if (socio['activo'] != true || !habilitado || !disponible) {
+    final verification = await FirebaseFunctions.instance
+        .httpsCallable('consultarDeliveriesDisponibles')
+        .call({
+          'deliveryId': deliveryId,
+          'sede': pedido.sede,
+          'zona': pedido.clienteZona ?? '',
+        });
+    final result = Map<String, dynamic>.from(verification.data as Map);
+    final candidates = result['deliveries'];
+    if (candidates is! List || candidates.isEmpty) {
       throw Exception('El Delivery seleccionado ya no está disponible.');
     }
-
-    if (pedido.sede.trim().isNotEmpty &&
-        (socio['sede'] ?? '').toString().trim().isNotEmpty &&
-        (socio['sede'] ?? '').toString().trim().toLowerCase() !=
-            pedido.sede.trim().toLowerCase()) {
-      throw Exception('El Delivery seleccionado pertenece a otra sede.');
+    final socio = Map<String, dynamic>.from(candidates.first as Map);
+    final deliveryNombreVerificado = socio['nombre']?.toString() ?? '';
+    if (deliveryNombreVerificado.isNotEmpty &&
+        deliveryNombreVerificado != deliveryNombre) {
+      throw Exception(
+        'Los datos del Delivery cambiaron. Actualiza la lista e inténtalo de nuevo.',
+      );
     }
 
     if (pedido.estado == PedidoEstado.procesadoEnCaja) {
@@ -941,7 +1194,8 @@ class PedidoService {
       usuarioId: deliveryId,
       usuarioTipo: 'socio',
       titulo: '🛵 Nueva entrega asignada',
-      cuerpo: 'Pedido #${pedido.codigo} listo para aceptar. Revisa la dirección y toca “Coger orden”.',
+      cuerpo:
+          'Pedido #${pedido.codigo} listo para aceptar. Revisa la dirección y toca “Coger orden”.',
       tipo: TipoNotificacion.asignadoADelivery,
       pedidoId: pedidoId,
       pedidoCodigo: pedido.codigo,
@@ -970,8 +1224,13 @@ class PedidoService {
       final snap = await transaction.get(ref);
       if (!snap.exists) throw Exception('Pedido no encontrado.');
       final data = snap.data() ?? <String, dynamic>{};
-      final estado = PedidoEstados.fromRaw(data['estado'], tipo: data['tipo']?.toString());
-      final assigned = (data['delivery_asignado_id'] ?? data['repartidor_id'] ?? '').toString();
+      final estado = PedidoEstados.fromRaw(
+        data['estado'],
+        tipo: data['tipo']?.toString(),
+      );
+      final assigned =
+          (data['delivery_asignado_id'] ?? data['repartidor_id'] ?? '')
+              .toString();
       if (estado != PedidoEstado.asignadoADelivery) {
         throw Exception('Esta orden ya no está pendiente por aceptar.');
       }
@@ -1018,8 +1277,10 @@ class PedidoService {
         'No se puede iniciar la ruta desde ${pedido.estado.name}.',
       );
     }
-    final raw = (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
-    final assigned = (raw['delivery_asignado_id'] ?? raw['repartidor_id'] ?? '').toString();
+    final raw =
+        (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
+    final assigned = (raw['delivery_asignado_id'] ?? raw['repartidor_id'] ?? '')
+        .toString();
     if (assigned != usuarioId) {
       throw Exception('Esta orden no está asignada a tu usuario.');
     }
@@ -1035,8 +1296,11 @@ class PedidoService {
       observaciones: 'Pedido salió a ruta',
     );
 
-    final rawPedido = (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
-    final deliveryId = (rawPedido['delivery_asignado_id'] ?? rawPedido['repartidor_id'] ?? '').toString();
+    final rawPedido =
+        (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
+    final deliveryId =
+        (rawPedido['delivery_asignado_id'] ?? rawPedido['repartidor_id'] ?? '')
+            .toString();
     if (deliveryId.isNotEmpty) {
       await _db.collection('asociados').doc(deliveryId).update({
         'delivery.disponible': false,
@@ -1057,11 +1321,11 @@ class PedidoService {
     if (pedido == null) throw Exception('Pedido no encontrado');
 
     if (codigoVerificacion != null) {
-      final esperado = (pedido.esDelivery
-              ? pedido.codigoEntrega
-              : pedido.codigoRetiro)
-          ?.trim();
-      if (esperado == null || esperado.isEmpty ||
+      final esperado =
+          (pedido.esDelivery ? pedido.codigoEntrega : pedido.codigoRetiro)
+              ?.trim();
+      if (esperado == null ||
+          esperado.isEmpty ||
           codigoVerificacion.trim() != esperado) {
         throw Exception('Código de verificación incorrecto');
       }
@@ -1088,14 +1352,10 @@ class PedidoService {
       'fecha_entrega': FieldValue.serverTimestamp(),
     });
 
-    final rawPedido = (await _pedidosRef.doc(pedidoId).get()).data() ?? <String, dynamic>{};
-    final deliveryId = (rawPedido['delivery_asignado_id'] ?? rawPedido['repartidor_id'] ?? '').toString();
-    if (deliveryId.isNotEmpty) {
-      await _db.collection('asociados').doc(deliveryId).update({
-        'delivery.disponible': true,
-        'delivery.ultimo_estado': 'disponible',
-        'updated_at': FieldValue.serverTimestamp(),
-      });
+    if (pedido.esDelivery && (pedido.repartidorId?.isNotEmpty ?? false)) {
+      await FirebaseFunctions.instance
+          .httpsCallable('marcarDeliveryDisponibleTrasEntrega')
+          .call({'pedidoId': pedidoId});
     }
   }
 
@@ -1136,15 +1396,16 @@ class PedidoService {
     );
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> streamPedidosCrudosPorSocio(String socioId) {
+  Stream<QuerySnapshot<Map<String, dynamic>>> streamPedidosCrudosPorSocio(
+    String socioId,
+  ) {
     return _pedidosRef.where('socio_id', isEqualTo: socioId).snapshots();
   }
 
   Stream<List<Pedido>> pedidosPorSocio(String socioId) {
-    return _pedidosRef
-        .where('socio_id', isEqualTo: socioId)
-        .snapshots()
-        .map((snap) {
+    return _pedidosRef.where('socio_id', isEqualTo: socioId).snapshots().map((
+      snap,
+    ) {
       final pedidos = snap.docs.map((doc) {
         final data = _copyData(doc);
         return Pedido.fromMap(data);
@@ -1159,13 +1420,13 @@ class PedidoService {
         .where('cliente_cedula', isEqualTo: cedula)
         .snapshots()
         .map((snap) {
-      final pedidos = snap.docs.map((doc) {
-        final data = _copyData(doc);
-        return Pedido.fromMap(data);
-      }).toList();
-      pedidos.sort((a, b) => b.fechaCreacion.compareTo(a.fechaCreacion));
-      return pedidos;
-    });
+          final pedidos = snap.docs.map((doc) {
+            final data = _copyData(doc);
+            return Pedido.fromMap(data);
+          }).toList();
+          pedidos.sort((a, b) => b.fechaCreacion.compareTo(a.fechaCreacion));
+          return pedidos;
+        });
   }
 
   Future<Pedido?> getPedido(String pedidoId) async {

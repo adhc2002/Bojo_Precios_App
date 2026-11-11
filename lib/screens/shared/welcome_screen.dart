@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,7 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../helpers/platform_detector.dart';
@@ -17,6 +16,7 @@ import '../../helpers/whatsapp_helper.dart';
 import '../../models/producto.dart';
 import '../../services/session_service.dart';
 import '../client/perfil_cliente_screen.dart';
+import '../client/editar_perfil_cliente_screen.dart';
 import '../client/login_cliente_screen.dart';
 import '../client/mis_pedidos_screen.dart';
 import '../client/catalogo_screen.dart';
@@ -45,6 +45,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   bool _webBannerVisible = true;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _otaSub;
   bool _modalOTAAbierto = false;
+  bool _modalPerfilAbierto = false;
+  Map<String, dynamic>? _configActualizacionPerfil;
   List<Map<String, dynamic>> _productosDestacados = [];
   List<Map<String, dynamic>> _productosVerduleria = [];
   String _sedeActual = 'sanare';
@@ -61,27 +63,234 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         .doc('banner_emergente')
         .snapshots()
         .listen((doc) {
-      if (!mounted || kIsWeb) return;
-      if (!doc.exists || doc.data() == null) return;
-      final data = doc.data()!;
-      if (data['activo'] != true) return;
-      final String versionExigida =
-          (data['version_requerida'] ?? '').toString().trim();
-      final bool esAct = data['es_actualizacion'] == true;
-      if (!esAct) return;
-      if (versionExigida.isEmpty) return;
-      if (_evaluarMatematicaVersiones(_versionActual, versionExigida)) {
-        // Evitar spam del modal si ya está abierto.
-        if (_modalOTAAbierto) return;
-        _modalOTAAbierto = true;
-        unawaited(
-          _lanzarModalOTA(data, desactualizado: true).whenComplete(() {
-            _modalOTAAbierto = false;
-          }),
-        );
-      }
-    });
+          if (!mounted) return;
+          if (!doc.exists || doc.data() == null) return;
+          final data = doc.data()!;
+          // Migración para clientes ya registrados: configuraciones creadas
+          // antes de este módulo no tienen el campo y deben solicitar datos.
+          // Al guardar desde Admin se respeta explícitamente true/false.
+          final perfilActualizacionActiva =
+              data.containsKey('perfil_actualizacion_activa')
+              ? data['perfil_actualizacion_activa'] == true
+              : true;
+          if (perfilActualizacionActiva) {
+            _configActualizacionPerfil = data;
+            unawaited(_revisarActualizacionPerfil(data));
+          } else {
+            _configActualizacionPerfil = null;
+          }
+          if (kIsWeb) return;
+          if (data['activo'] != true) return;
+          final String versionExigida = (data['version_requerida'] ?? '')
+              .toString()
+              .trim();
+          final bool esAct = data['es_actualizacion'] == true;
+          if (!esAct) return;
+          if (versionExigida.isEmpty) return;
+          if (_evaluarMatematicaVersiones(_versionActual, versionExigida)) {
+            // Evitar spam del modal si ya está abierto.
+            if (_modalOTAAbierto) return;
+            _modalOTAAbierto = true;
+            unawaited(
+              _lanzarModalOTA(data, desactualizado: true).whenComplete(() {
+                _modalOTAAbierto = false;
+              }),
+            );
+          }
+        });
   }
+
+  Future<void> _revisarActualizacionPerfil(Map<String, dynamic> config) async {
+    final sesion = SessionService();
+    if (!mounted || !sesion.esCliente || _modalPerfilAbierto) return;
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('clientes_app')
+          .doc(sesion.clienteCedula)
+          .get()
+          .timeout(const Duration(seconds: 8));
+      final data = doc.data();
+      if (!mounted || data == null) return;
+      final campos = List<String>.from(
+        config['perfil_campos_obligatorios'] ??
+            const <String>[
+              'nombre',
+              'usuario',
+              'celular',
+              'zona_id',
+              'direccion',
+              'referencia_entrega',
+              'latitud',
+            ],
+      );
+      final faltantes = campos
+          .where((campo) => data[campo]?.toString().trim().isEmpty ?? true)
+          .toList();
+      if (faltantes.isEmpty) return;
+      _modalPerfilAbierto = true;
+      final obligatorio = config['perfil_actualizacion_obligatoria'] == true;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !obligatorio,
+        builder: (dialogContext) => Dialog(
+          insetPadding: const EdgeInsets.all(22),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 440),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              gradient: const LinearGradient(
+                colors: [Color(0xFFF8FCF8), Colors.white],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2E7D32).withValues(alpha: .12),
+                        borderRadius: BorderRadius.circular(17),
+                      ),
+                      child: const Icon(
+                        Icons.manage_accounts_rounded,
+                        color: Color(0xFF2E7D32),
+                        size: 29,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Tu perfil necesita atención',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF12301D),
+                            ),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            'Solo tomará un momento',
+                            style: TextStyle(color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  '${config['perfil_actualizacion_mensaje'] ?? 'Actualiza tus datos para seguir disfrutando de Mi Bojó.'}',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.45,
+                    color: Color(0xFF26352B),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2E7D32).withValues(alpha: .07),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Información por completar',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1C5930),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final campo in faltantes)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.check_circle_outline_rounded,
+                                color: Color(0xFF2E7D32),
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _nombreCampoPerfil(campo),
+                                style: const TextStyle(
+                                  color: Color(0xFF26352B),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(dialogContext);
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const EditarPerfilClienteScreen(),
+                        ),
+                      );
+                      if (mounted)
+                        unawaited(_revisarActualizacionPerfil(config));
+                    },
+                    icon: const Icon(Icons.edit_rounded),
+                    label: const Text('Actualizar mis datos'),
+                  ),
+                ),
+                if (!obligatorio)
+                  Center(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text('Lo haré más tarde'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      // Si no hay conexión no bloqueamos el uso del catálogo.
+    } finally {
+      _modalPerfilAbierto = false;
+    }
+  }
+
+  String _nombreCampoPerfil(String campo) => switch (campo) {
+    'nombre' => 'nombre completo',
+    'usuario' => 'usuario',
+    'celular' => 'celular',
+    'zona_id' => 'zona de entrega',
+    'direccion' => 'dirección',
+    'referencia_entrega' => 'referencia',
+    'latitud' => 'punto en el mapa',
+    _ => campo,
+  };
 
   @override
   void dispose() {
@@ -102,6 +311,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         }
       });
     }
+    final configPerfil = _configActualizacionPerfil;
+    if (configPerfil != null)
+      unawaited(_revisarActualizacionPerfil(configPerfil));
   }
 
   Future<void> _inicializarPantalla() async {
@@ -115,7 +327,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       _revisarEstatusActualizacionOTA().timeout(
         const Duration(seconds: 5),
         onTimeout: () => debugPrint(
-          "â\x83\xb3 Servidor OTA fuera de lÃ\xadnea (Modo Offline)",
+          'Servidor de actualizaciones OTA no disponible; se continúa sin conexión.',
         ),
       );
     }
@@ -135,8 +347,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         if (configSnap.exists && configSnap.data() != null) {
           final data = configSnap.data()!;
           if (data.containsKey('limite_stock_global')) {
-            limiteGlobal =
-                ((data['limite_stock_global'] ?? 5) as num).toDouble();
+            limiteGlobal = ((data['limite_stock_global'] ?? 5) as num)
+                .toDouble();
             await prefs.setDouble('limite_stock_global', limiteGlobal);
           }
         }
@@ -149,32 +361,36 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
       if (!mounted) return;
 
-      final productos = snap.docs.where((doc) {
-        final d = doc.data();
-        final disp = calcularDisponibilidad(
-          data: d,
-          sede: _sedeActual,
-          limiteGlobal: limiteGlobal,
-        );
-        return disp.existeRealmente;
-      }).take(8).map((doc) {
-        final d = doc.data();
-        final disp = calcularDisponibilidad(
-          data: d,
-          sede: _sedeActual,
-          limiteGlobal: limiteGlobal,
-        );
-        return {
-          'id': doc.id,
-          'nombre': d['nombre'] ?? '',
-          'precio': ((d['precio'] ?? 0) as num).toDouble(),
-          'imageUrl': d['imageUrl'] ?? '',
-          'unidad': d['unidad'] ?? '',
-          'categoria': d['categoria'] ?? 'OTROS',
-          'seVendePorPeso': d['seVendePorPeso'] ?? false,
-          'stock': disp.stockVisible,
-        };
-      }).toList();
+      final productos = snap.docs
+          .where((doc) {
+            final d = doc.data();
+            final disp = calcularDisponibilidad(
+              data: d,
+              sede: _sedeActual,
+              limiteGlobal: limiteGlobal,
+            );
+            return disp.existeRealmente;
+          })
+          .take(8)
+          .map((doc) {
+            final d = doc.data();
+            final disp = calcularDisponibilidad(
+              data: d,
+              sede: _sedeActual,
+              limiteGlobal: limiteGlobal,
+            );
+            return {
+              'id': doc.id,
+              'nombre': d['nombre'] ?? '',
+              'precio': ((d['precio'] ?? 0) as num).toDouble(),
+              'imageUrl': d['imageUrl'] ?? '',
+              'unidad': d['unidad'] ?? '',
+              'categoria': d['categoria'] ?? 'OTROS',
+              'seVendePorPeso': d['seVendePorPeso'] ?? false,
+              'stock': disp.stockVisible,
+            };
+          })
+          .toList();
 
       setState(() => _productosDestacados = productos);
     } catch (e) {
@@ -196,8 +412,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         if (configSnap.exists && configSnap.data() != null) {
           final data = configSnap.data()!;
           if (data.containsKey('limite_stock_global')) {
-            limiteGlobal =
-                ((data['limite_stock_global'] ?? 5) as num).toDouble();
+            limiteGlobal = ((data['limite_stock_global'] ?? 5) as num)
+                .toDouble();
             await prefs.setDouble('limite_stock_global', limiteGlobal);
           }
         }
@@ -298,7 +514,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   // ===========================================================================
-  // NAVEGACIÃ“N
+  // Navegación
   // ===========================================================================
 
   void _navigateTo(int index) {
@@ -444,7 +660,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       letterSpacing: 6,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢',
+                      hintText: '••••••••',
                       hintStyle: GoogleFonts.dmSans(
                         color: Colors.grey.shade400,
                         letterSpacing: 4,
@@ -598,12 +814,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           final int ahora = DateTime.now().millisecondsSinceEpoch;
           final int? vistoAt = prefs.getInt('web_banner_dismissed_at');
           final String bannerId =
-              (data['ultima_modificacion'] ?? data['apk_url'] ?? '')
-                  .toString();
-          final String vistoId = prefs.getString('web_banner_dismissed_id') ?? '';
+              (data['ultima_modificacion'] ?? data['apk_url'] ?? '').toString();
+          final String vistoId =
+              prefs.getString('web_banner_dismissed_id') ?? '';
 
           // Reaparece si: nunca se cerró, pasó >24h, o el banner/actualización cambió.
-          final bool cerradoReciente = vistoAt != null &&
+          final bool cerradoReciente =
+              vistoAt != null &&
               (ahora - vistoAt) < const Duration(hours: 24).inMilliseconds &&
               vistoId == bannerId;
 
@@ -623,7 +840,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     setState(() => _webBannerVisible = false);
     final prefs = await SharedPreferences.getInstance();
     final String bannerId =
-        (_webBannerData?['ultima_modificacion'] ?? _webBannerData?['apk_url'] ?? '')
+        (_webBannerData?['ultima_modificacion'] ??
+                _webBannerData?['apk_url'] ??
+                '')
             .toString();
     await prefs.setInt(
       'web_banner_dismissed_at',
@@ -640,8 +859,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   /// Descarga web: en iOS avisa que el archivo es APK (Android); en Android descarga directo.
   Future<void> _descargarAppWeb({String? apkForzado}) async {
-    final String apk =
-        (apkForzado ?? _webBannerData?['apk_url'] ?? '').toString();
+    final String apk = (apkForzado ?? _webBannerData?['apk_url'] ?? '')
+        .toString();
     if (apk.isEmpty) return;
 
     if (_esIOSWeb()) {
@@ -654,9 +873,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Future<void> _mostrarDialogoConfirmacionApkIOS(String apk) async {
     final Color card = _esModoOscuro ? const Color(0xFF1E293B) : Colors.white;
-    final Color textoP = _esModoOscuro
-        ? Colors.white
-        : const Color(0xFF0F172A);
+    final Color textoP = _esModoOscuro ? Colors.white : const Color(0xFF0F172A);
 
     final bool? continuar = await showDialog<bool>(
       context: context,
@@ -669,7 +886,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             color: Colors.orange.withValues(alpha: 0.15),
             shape: BoxShape.circle,
           ),
-          child: const Icon(Icons.phone_iphone_rounded, color: Colors.orange, size: 32),
+          child: const Icon(
+            Icons.phone_iphone_rounded,
+            color: Colors.orange,
+            size: 32,
+          ),
         ),
         title: Text(
           'Archivo para Android',
@@ -760,8 +981,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     if (!mounted || kIsWeb) return;
     final bool esActualizacion = data['es_actualizacion'] == true;
     if (esActualizacion) {
-      final String versionExigida =
-          (data['version_requerida'] ?? '').toString().trim();
+      final String versionExigida = (data['version_requerida'] ?? '')
+          .toString()
+          .trim();
       if (versionExigida.isEmpty) return;
       final bool estaDesactualizado = _evaluarMatematicaVersiones(
         _versionActual,
@@ -907,7 +1129,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 setModalState(
                                   () => _descargandoActualizacion = true,
                                 );
-                                await _ejecutarDescargaEInstalacionAPK(apkUrl);
+                                await _ejecutarDescargaEInstalacionAPK(
+                                  apkUrl,
+                                  onProgress: (p) => setModalState(
+                                    () => _progresoDescarga = p,
+                                  ),
+                                );
                               },
                               child: Text(
                                 'ACTUALIZAR AHORA',
@@ -933,7 +1160,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                 setModalState(
                                   () => _descargandoActualizacion = true,
                                 );
-                                await _ejecutarDescargaEInstalacionAPK(apkUrl);
+                                await _ejecutarDescargaEInstalacionAPK(
+                                  apkUrl,
+                                  onProgress: (p) => setModalState(
+                                    () => _progresoDescarga = p,
+                                  ),
+                                );
                               },
                               child: Text(
                                 'DESCARGAR',
@@ -976,7 +1208,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 
-  Future<void> _ejecutarDescargaEInstalacionAPK(String apkUrl) async {
+  Future<void> _ejecutarDescargaEInstalacionAPK(
+    String apkUrl, {
+    void Function(double progress)? onProgress,
+  }) async {
     try {
       if (apkUrl.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -995,10 +1230,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         return;
       }
 
-      if (await Permission.manageExternalStorage.isGranted == false) {
-        await Permission.manageExternalStorage.request();
-      }
-
       final dir = await getTemporaryDirectory();
       final filePath = '${dir.path}/MIBOJO_Update.apk';
       final dio = Dio();
@@ -1008,9 +1239,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         filePath,
         onReceiveProgress: (received, total) {
           if (total != -1) {
+            final p = received / total;
             setState(() {
-              _progresoDescarga = received / total;
+              _progresoDescarga = p;
             });
+            onProgress?.call(p);
           }
         },
       );
@@ -1446,13 +1679,16 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     final size = MediaQuery.of(context).size;
     final isWide = size.width > 700;
 
-    final Color background = _esModoOscuro        ? const Color(0xFF0F172A)
+    final Color background = _esModoOscuro
+        ? const Color(0xFF0F172A)
         : const Color(0xFFF2F7F2);
     final Color card = _esModoOscuro ? const Color(0xFF1E293B) : Colors.white;
     final Color textoP = _esModoOscuro ? Colors.white : const Color(0xFF0F172A);
     final Color textoS = _esModoOscuro ? Colors.white60 : Colors.black54;
 
-    List<dynamic> carteleraInformativa = data['fotos_informativas'] ?? [];
+    List<dynamic> carteleraInformativa = (data['fotos_informativas'] ?? [])
+        .where((item) => item is Map && item['activo'] != false)
+        .toList();
     List<dynamic> canalesSoporte = data['numeros_whatsapp'] ?? [];
     final msgDia = data['mensaje_del_dia'] ?? '';
 
@@ -1577,6 +1813,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     required List<dynamic> canalesSoporte,
     required String msgDia,
   }) {
+    // El primer anuncio se muestra destacado en el Hero. No debe volver a
+    // aparecer como la primera tarjeta de "Novedades".
+    final novedadesInformativas = carteleraInformativa.length > 1
+        ? carteleraInformativa.sublist(1)
+        : <dynamic>[];
+
     return Column(
       children: [
         // ═══════════════════════════════════════════════════════════
@@ -1806,9 +2048,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       // ═══════════════════════════════════════════
                       // NOVEDADES — Carrusel de anuncios
                       // ═══════════════════════════════════════════
-                      if (carteleraInformativa.isNotEmpty) ...[
+                       if (novedadesInformativas.isNotEmpty) ...[
                         _buildNovedadesCarousel(
-                          cartelera: carteleraInformativa,
+                          cartelera: novedadesInformativas,
                           card: card,
                           textoP: textoP,
                           textoS: textoS,
@@ -1995,12 +2237,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   // ═══════════════════════════════════════════════════════════════════
   // WEB DOWNLOAD BANNER
   // ═══════════════════════════════════════════════════════════════════
-  Widget _buildWebDownloadBanner({
-    required Color card,
-    required Color textoP,
-  }) {
+  Widget _buildWebDownloadBanner({required Color card, required Color textoP}) {
     final String apkUrl = _webBannerData?['apk_url'] ?? '';
-    final String titulo = _webBannerData?['titulo'] ?? 'Descarga la app para mejor experiencia';
+    final String titulo =
+        _webBannerData?['titulo'] ?? 'Descarga la app para mejor experiencia';
     final bool esIOS = _esIOSWeb();
 
     return Container(
@@ -2066,7 +2306,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             GestureDetector(
               onTap: () => unawaited(_descargarAppWeb(apkForzado: apkUrl)),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(10),
@@ -2085,7 +2328,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             GestureDetector(
               onTap: () => unawaited(_descargarAppWeb(apkForzado: apkUrl)),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(10),
@@ -2483,8 +2729,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     required Color textoS,
     required bool isWide,
   }) {
-    final verduras = productos.where((p) => p['categoria'] == 'VERDURAS').toList();
-    final fruteria = productos.where((p) => p['categoria'] == 'FRUTERIA').toList();
+    final verduras = productos
+        .where((p) => p['categoria'] == 'VERDURAS')
+        .toList();
+    final fruteria = productos
+        .where((p) => p['categoria'] == 'FRUTERIA')
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2517,10 +2767,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         const SizedBox(height: 4),
         Text(
           'Verduras y frutería — precios de referencia',
-          style: GoogleFonts.dmSans(
-            fontSize: 12,
-            color: textoS,
-          ),
+          style: GoogleFonts.dmSans(fontSize: 12, color: textoS),
         ),
         const SizedBox(height: 14),
         if (verduras.isNotEmpty) ...[
@@ -2605,11 +2852,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          ...productos.map((p) => _buildFilaCartelera(
-            producto: p,
-            textoP: textoP,
-            textoS: textoS,
-          )),
+          ...productos.map(
+            (p) => _buildFilaCartelera(
+              producto: p,
+              textoP: textoP,
+              textoS: textoS,
+            ),
+          ),
         ],
       ),
     );
@@ -2640,10 +2889,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           Expanded(
             child: Text(
               nombre,
-              style: GoogleFonts.dmSans(
-                fontSize: 13,
-                color: textoP,
-              ),
+              style: GoogleFonts.dmSans(fontSize: 13, color: textoP),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -2677,10 +2923,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           const SizedBox(width: 6),
           Text(
             '/ $unidad',
-            style: GoogleFonts.dmSans(
-              fontSize: 10,
-              color: textoS,
-            ),
+            style: GoogleFonts.dmSans(fontSize: 10, color: textoS),
           ),
         ],
       ),
@@ -2717,7 +2960,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               GestureDetector(
                 onTap: () => _mostrarCarteleraAnuncios(
                   cartelera,
-                  _esModoOscuro ? const Color(0xFF0F172A) : const Color(0xFFF2F7F2),
+                  _esModoOscuro
+                      ? const Color(0xFF0F172A)
+                      : const Color(0xFFF2F7F2),
                   card,
                   textoP,
                 ),
@@ -2751,7 +2996,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   } else {
                     _mostrarCarteleraAnuncios(
                       cartelera,
-                      _esModoOscuro ? const Color(0xFF0F172A) : const Color(0xFFF2F7F2),
+                      _esModoOscuro
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFFF2F7F2),
                       card,
                       textoP,
                     );
@@ -2784,7 +3031,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                   fit: BoxFit.cover,
                                   width: double.infinity,
                                   placeholder: (_, __) => Container(
-                                    color: _colorSecundario.withValues(alpha: 0.06),
+                                    color: _colorSecundario.withValues(
+                                      alpha: 0.06,
+                                    ),
                                     child: Center(
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
@@ -2793,7 +3042,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                     ),
                                   ),
                                   errorWidget: (_, __, ___) => Container(
-                                    color: _colorSecundario.withValues(alpha: 0.06),
+                                    color: _colorSecundario.withValues(
+                                      alpha: 0.06,
+                                    ),
                                     child: Icon(
                                       Icons.image_outlined,
                                       color: _colorSecundario,
@@ -2802,7 +3053,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                   ),
                                 )
                               : Container(
-                                  color: _colorSecundario.withValues(alpha: 0.08),
+                                  color: _colorSecundario.withValues(
+                                    alpha: 0.08,
+                                  ),
                                   child: Center(
                                     child: Icon(
                                       Icons.campaign_rounded,
@@ -3123,7 +3376,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   decoration: BoxDecoration(
                     color: _colorPrimario.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(8),
@@ -3163,12 +3419,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 child: Row(
                   children: [
                     if (direccion.isNotEmpty) ...[
-                      Icon(Icons.location_on_outlined, color: _colorPrimario, size: 14),
+                      Icon(
+                        Icons.location_on_outlined,
+                        color: _colorPrimario,
+                        size: 14,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           direccion,
-                          style: GoogleFonts.dmSans(fontSize: 11, color: textoS),
+                          style: GoogleFonts.dmSans(
+                            fontSize: 11,
+                            color: textoS,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -3177,7 +3440,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     if (direccion.isNotEmpty && telefono.isNotEmpty)
                       const SizedBox(width: 12),
                     if (telefono.isNotEmpty) ...[
-                      Icon(Icons.phone_outlined, color: _colorPrimario, size: 14),
+                      Icon(
+                        Icons.phone_outlined,
+                        color: _colorPrimario,
+                        size: 14,
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         telefono,

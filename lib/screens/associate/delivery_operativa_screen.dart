@@ -298,15 +298,14 @@ class _DeliveryOperativaScreenState extends State<DeliveryOperativaScreen>
       body: !_ready
           ? const Center(child: Text('No hay una sesión de asociado activa.'))
           : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              // Filtra por estados relevantes a delivery server-side.
-              // El chequeo de asignación (dual-field OR) se hace client-side.
+              // Firestore no filtra resultados: la consulta debe incluir el
+              // mismo filtro que exige la regla de seguridad, si no rechaza
+              // toda la consulta con PERMISSION_DENIED. Se filtra por
+              // repartidor_id (siempre se escribe junto a delivery_asignado_id)
+              // y los estados se filtran client-side en _filtrar().
               stream: FirebaseFirestore.instance
                   .collection('pedidos')
-                  .where('estado', whereIn: [
-                    'asignadoADelivery',
-                    'enRuta',
-                    'llegoAlDestino',
-                  ])
+                  .where('repartidor_id', isEqualTo: _id)
                   .limit(100)
                   .snapshots(),
               builder: (context, snapshot) {

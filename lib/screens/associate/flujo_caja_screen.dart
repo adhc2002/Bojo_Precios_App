@@ -630,6 +630,8 @@ class _FlujoCajaScreenState extends State<FlujoCajaScreen> {
         return Icons.phone_android_rounded;
       case 'transferencia':
         return Icons.account_balance_rounded;
+      case 'punto':
+        return Icons.point_of_sale_rounded;
       case 'zelle':
         return Icons.currency_bitcoin_rounded;
       default:
@@ -707,6 +709,13 @@ class _DetallePedidoPage extends StatelessWidget {
           final cliente = data['cliente_nombre'] ?? '';
           final cedula = data['cliente_cedula'] ?? '';
           final metodo = data['metodo_pago'] ?? '';
+          final metodoNombre = switch (metodo) {
+            'transferencia' => 'Transferencia / Pago Móvil',
+            'efectivo' => 'Efectivo',
+            'punto' => 'Punto al retirar en sede',
+            'cashea' => 'Cashea',
+            _ => 'No especificado',
+          };
           final total = (data['total_final_bs'] ?? data['total_bs'] ?? 0)
               .toDouble();
           final subtotal = (data['subtotal_bs'] ?? 0).toDouble();
@@ -766,7 +775,7 @@ class _DetallePedidoPage extends StatelessWidget {
                       if (celular.isNotEmpty) _infoFila('Celular', celular),
                       _infoFila('Tipo', tipo.toUpperCase()),
                       _infoFila('Sede', sede),
-                      _infoFila('Método de Pago', metodo.toUpperCase()),
+                       _infoFila('Método de Pago', metodoNombre),
                       if (direccion.isNotEmpty)
                         _infoFila('Dirección', direccion),
                       if (ubicacion.isNotEmpty)

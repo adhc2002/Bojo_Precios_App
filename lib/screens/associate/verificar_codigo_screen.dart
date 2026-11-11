@@ -849,7 +849,7 @@ class _VerificarCodigoScreenState extends State<VerificarCodigoScreen> {
                 _row('Sede', p.sede),
                 _row('Productos', '${p.productosSolicitados}'),
                 _row('Total', 'Bs. ${p.totalFinalBs.toStringAsFixed(2)}'),
-                _row('Pago', p.metodoPago == 'transferencia' ? 'Transferencia' : 'Efectivo'),
+                _row('Pago', p.nombreMetodoPago),
                 if (p.codigoRetiro != null && p.codigoRetiro!.isNotEmpty)
                   _row('Cód. Retiro', p.codigoRetiro!),
                 if (p.esDelivery && p.clienteDireccion != null)

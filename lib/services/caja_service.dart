@@ -16,7 +16,10 @@ class CajaService {
           .get();
 
       if (snap.docs.isEmpty) return null;
-      return CajaApertura.fromMap(snap.docs.first.data(), id: snap.docs.first.id);
+      return CajaApertura.fromMap(
+        snap.docs.first.data(),
+        id: snap.docs.first.id,
+      );
     } catch (e) {
       debugPrint('Error getCajaAbierta: $e');
       return null;
@@ -33,6 +36,11 @@ class CajaService {
     final existing = await getCajaAbierta(socioId);
     if (existing != null) throw Exception('Ya tienes una caja abierta');
 
+    // Publicar solo los datos de pago necesarios en la caja abierta permite
+    // que el cliente vea los medios de pago sin leer el perfil privado del socio.
+    final asociado = await _asociadosRef.doc(socioId).get();
+    final pagoMovil = asociado.data()?['pago_movil']?.toString() ?? '';
+
     final docRef = await _cajasRef.add({
       'socio_id': socioId,
       'socio_nombre': socioNombre,
@@ -41,9 +49,8 @@ class CajaService {
       'saldo_inicial_bs': saldoInicialBs,
       'estado': 'abierta',
       'observaciones_apertura': observaciones,
+      'pago_movil': pagoMovil,
     });
-
-    await _asociadosRef.doc(socioId).update({'activo': true});
 
     debugPrint('✅ Caja abierta: ${docRef.id}');
   }
@@ -56,7 +63,10 @@ class CajaService {
       // Buscar por socio_id (nuevo formato) o operador_id (formato legacy)
       final snapSocio = await _pedidosRef
           .where('socio_id', isEqualTo: socioId)
-          .where('fecha_creacion', isGreaterThanOrEqualTo: Timestamp.fromDate(inicioDia))
+          .where(
+            'fecha_creacion',
+            isGreaterThanOrEqualTo: Timestamp.fromDate(inicioDia),
+          )
           .get();
 
       final snapOperador = await _pedidosRef
@@ -78,14 +88,12 @@ class CajaService {
         final estado = data['estado'] ?? '';
         if (estado == 'cancelado') continue;
 
-        totalVentas += (data['total_final_bs'] ?? data['total_bs'] ?? 0).toDouble();
+        totalVentas += (data['total_final_bs'] ?? data['total_bs'] ?? 0)
+            .toDouble();
         totalPedidos++;
       }
 
-      return {
-        'total_ventas_bs': totalVentas,
-        'total_pedidos': totalPedidos,
-      };
+      return {'total_ventas_bs': totalVentas, 'total_pedidos': totalPedidos};
     } catch (e) {
       debugPrint('Error calcularTotales: $e');
       return {'total_ventas_bs': 0.0, 'total_pedidos': 0};
@@ -132,8 +140,10 @@ class CajaService {
         .where('sede', isEqualTo: sede)
         .where('estado', isEqualTo: 'abierta')
         .snapshots()
-        .map((snap) => snap.docs
-            .map((d) => CajaApertura.fromMap(d.data(), id: d.id))
-            .toList());
+        .map(
+          (snap) => snap.docs
+              .map((d) => CajaApertura.fromMap(d.data(), id: d.id))
+              .toList(),
+        );
   }
 }

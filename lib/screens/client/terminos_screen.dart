@@ -1,16 +1,67 @@
-// lib/screens/client/terminos_screen.dart
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class TerminosScreen extends StatelessWidget {
-  const TerminosScreen({super.key});
+  final bool mostrarAccionAceptar;
+
+  const TerminosScreen({super.key, this.mostrarAccionAceptar = false});
+
+  static const _secciones = <(String, String)>[
+    (
+      '1. Quién presta el servicio',
+      'Mi Bojó es una plataforma operada por la Asociación Civil Agro Servicios Unión de Productores Bojo, identificada con el RIF J-30329479-0 (en adelante, «la Asociación»). La aplicación permite consultar productos y gestionar solicitudes de compra, retiro en sede y delivery, de acuerdo con la disponibilidad publicada.',
+    ),
+    (
+      '2. Aceptación y alcance',
+      'Al crear una cuenta o utilizar las funciones que requieren registro, confirmas que leíste estos términos y aceptas las condiciones descritas. Si no estás de acuerdo, puedes dejar de usar esas funciones. La consulta del catálogo público no requiere una cuenta.',
+    ),
+    (
+      '3. Cuenta y seguridad',
+      'Debes suministrar información correcta, vigente y propia. Eres responsable de mantener en secreto tu contraseña y de avisarnos si sospechas que alguien accedió a tu cuenta. No compartas códigos de acceso ni intentes utilizar la cuenta de otra persona. La Asociación podrá solicitar la verificación de datos cuando sea necesaria para atender un pedido.',
+    ),
+    (
+      '4. Catálogo, precios y disponibilidad',
+      'Las fotografías son referenciales y pueden existir variaciones naturales de tamaño, peso, color o presentación. El precio, la unidad de venta y la disponibilidad se confirman al preparar el pedido. Si un producto se agota o cambia de precio antes de la confirmación, te informaremos y podrás aceptar el ajuste o retirar ese producto del pedido. No se cobrará un cambio que no hayas aceptado.',
+    ),
+    (
+      '5. Pedidos y confirmación',
+      'Enviar un pedido constituye una solicitud, no una confirmación de inventario ni de entrega. El pedido queda sujeto a la aceptación de la caja o del equipo responsable, a la disponibilidad de los productos y a la validación del pago cuando corresponda. La aplicación mostrará el estado del pedido y cualquier ajuste que debas aprobar.',
+    ),
+    (
+      '6. Retiro y delivery',
+      'El retiro se realiza en la sede seleccionada y según el horario e instrucciones informados por el equipo. El delivery solo se ofrece en zonas habilitadas y cuando exista capacidad operativa. Una zona sugerida durante el registro no significa que ya esté cubierta: la Asociación debe revisarla y habilitarla. La tarifa de delivery y los cargos adicionales aplicables se mostrarán antes de confirmar. Los tiempos son estimados y pueden variar por disponibilidad, clima, tránsito u otras circunstancias fuera del control razonable de la Asociación.',
+    ),
+    (
+      '7. Formas de pago',
+      'La aplicación puede ofrecer pago móvil, transferencia, efectivo o pago por punto al retirar en sede, según la operación disponible. Revisa el método, el monto y los datos del destinatario antes de pagar. No envíes dinero a cuentas distintas de las que aparezcan en la aplicación o que el personal autorizado confirme por los canales oficiales. Una transferencia queda pendiente hasta que el equipo la verifique; conserva el comprobante y el número de referencia. Los métodos marcados «Próximamente» aún no están disponibles y no pueden utilizarse.',
+    ),
+    (
+      '8. Cancelaciones, faltantes y reclamos',
+      'Si un producto no está disponible, el equipo te informará las alternativas antes de cerrar la preparación. Para reportar un error, faltante, daño o diferencia en tu pedido, utiliza las opciones de ayuda de la aplicación o comunícate con la sede que lo atendió, indicando el código del pedido y aportando la información necesaria. Cada caso se revisará de forma individual, de acuerdo con la normativa aplicable y la naturaleza del producto. Estos términos no eliminan los derechos que te otorga la ley.',
+    ),
+    (
+      '9. Datos personales y ubicación',
+      'La Asociación utiliza los datos que proporcionas —como identificación, nombre, teléfono, dirección, zona y ubicación cuando la compartes— para crear y proteger tu cuenta, coordinar pedidos, entregas, pagos, atención y notificaciones operativas. La ubicación precisa solo se solicita cuando hace falta para la entrega o cuando tú decides compartirla. El acceso a la información se limita al personal que la necesita para prestar el servicio y cumplir obligaciones legales. No vendemos tus datos personales. Puedes solicitar la actualización o revisión de tus datos por los canales oficiales de atención de la Asociación.',
+    ),
+    (
+      '10. Uso adecuado',
+      'Te comprometes a usar la aplicación de manera lícita, no realizar pedidos falsos, no suplantar a otra persona, no interferir con el servicio ni intentar acceder a información o funciones para las que no tienes autorización. La Asociación puede restringir temporalmente una cuenta cuando sea necesario investigar un uso indebido o proteger a sus usuarios, procurando informarte cuando sea posible.',
+    ),
+    (
+      '11. Servicio y cambios',
+      'La aplicación puede estar temporalmente fuera de servicio por mantenimiento, conectividad o causas ajenas a la Asociación. Procuraremos mantener la información actualizada y corregir errores cuando se detecten. Podemos modificar estas condiciones para reflejar cambios del servicio o de la normativa; publicaremos la versión vigente en la aplicación. Los cambios sustanciales se comunicarán por los medios disponibles.',
+    ),
+    (
+      '12. Legislación y atención',
+      'Estos términos se interpretan de conformidad con las leyes de la República Bolivariana de Venezuela. Para consultas, solicitudes sobre tus datos o reclamos relacionados con un pedido, comunícate con la Asociación a través de los canales oficiales publicados en la aplicación o en sus sedes.',
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    const Color ink = Color(0xFF0F172A);
-    const Color inkSoft = Color(0xFF64748B);
-    const Color green = Color(0xFF2E7D32);
+    const ink = Color(0xFF0F172A);
+    const inkSoft = Color(0xFF64748B);
+    const green = Color(0xFF2E7D32);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF2F7F2),
@@ -18,11 +69,12 @@ class TerminosScreen extends StatelessWidget {
         backgroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
+          tooltip: 'Volver',
           icon: const Icon(Icons.arrow_back_rounded, color: ink),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          'Terminos y Condiciones',
+          'Términos y condiciones',
           style: GoogleFonts.philosopher(
             color: ink,
             fontWeight: FontWeight.bold,
@@ -34,184 +86,119 @@ class TerminosScreen extends StatelessWidget {
       body: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: green,
-                  borderRadius: BorderRadius.circular(16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: green,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(
+                      Icons.description_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                  ),
                 ),
-                child: const Icon(Icons.description_rounded,
-                    color: Colors.white, size: 28),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Center(
-              child: Text(
-                'MIBOJO',
-                style: GoogleFonts.philosopher(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: ink,
-                  letterSpacing: 2,
+                const SizedBox(height: 16),
+                Center(
+                  child: Text(
+                    'MI BOJÓ',
+                    style: GoogleFonts.philosopher(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: ink,
+                      letterSpacing: 2,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Center(
-              child: Text(
-                'Ultima actualizacion: Julio 2025',
-                style: GoogleFonts.dmSans(color: inkSoft, fontSize: 11),
-              ),
-            ),
-            const SizedBox(height: 28),
-
-            _seccion('1. ACEPTACION DE LOS TERMINOS',
-                'Al descargar, instalar o usar la aplicacion MIBOJO ("la Aplicacion"), operada por la Cooperativa de Productores Bojo ("la Cooperativa", "nosotros", "nuestro"), usted ("el Usuario") acepta integramente estos Terminos y Condiciones. Si no esta de acuerdo con alguno de estos terminos, no debe usar la Aplicacion.'),
-
-            _seccion('2. OBJETO DE LA APLICACION',
-                'MIBOJO es una plataforma digital que permite a los asociados y clientes de la Cooperativa de Productores Bojo:\n\n'
-                    '  - Consultar el catalogo de productos disponibles\n'
-                    '  - Realizar pedidos para retiro en tienda o delivery\n'
-                    '  - Gestionar su carrito de compras\n'
-                    '  - Realizar pagos en efectivo o transferencia\n'
-                    '  - Consultar el estado de sus pedidos\n'
-                    '  - Acceder a informacion de precios y disponibilidad'),
-
-            _seccion('3. REGISTRO Y CUENTA',
-                'Para utilizar la Aplicacion, el Usuario debe proporcionar informacion veraz y actualizada durante el registro, incluyendo:\n\n'
-                    '  - Cedula de identidad (Documento de identificacion)\n'
-                    '  - Contrasena segura\n'
-                    '  - Nombre completo\n'
-                    '  - Numero de telefono (WhatsApp)\n'
-                    '  - Direccion de entrega\n'
-                    '  - Zona de delivery\n\n'
-                    'El Usuario es responsable de mantener la confidencialidad de su contrasena y de todas las actividades que ocurran en su cuenta. La Cooperativa no se hace responsable por el uso no autorizado de la cuenta del Usuario.'),
-
-            _seccion('4. PRECIOS Y DISPONIBILIDAD',
-                'Todos los precios mostrados en la Aplicacion estan expresados en Bolivares (Bs.) y/o Dolares (USD) segun la tasa de cambio vigente. Los precios pueden variar sin previo aviso. La disponibilidad de productos esta sujeta al stock real en bodega. La Cooperativa se reserva el derecho de limitar cantidades por pedido.'),
-
-            _seccion('5. PEDIDOS Y ENTREGAS',
-                'Los pedidos realizados a traves de la Aplicacion estan sujetos a:\n\n'
-                    '  - Confirmacion por parte de la Cooperativa\n'
-                    '  - Disponibilidad del producto en la sede seleccionada\n'
-                    '  - Zonas de delivery habilitadas\n'
-                    '  - Horario de atencion de la Cooperativa\n\n'
-                    'La Cooperativa no garantiza tiempos de entrega exactos, pero hara esfuerzos razonables para cumplir con los plazos estimados mostrados en la Aplicacion.'),
-
-            _seccion('6. PAGOS',
-                'La Aplicacion acepta los siguientes metodos de pago:\n\n'
-                    '  - Efectivo (Bolivares o Dolares)\n'
-                    '  - Transferencia bancaria\n'
-                    '  - Pago movil\n\n'
-                    'El Usuario es responsable de verificar los datos de pago antes de confirmar la transaccion. Los pagos en efectivo se confirman al momento del retiro o entrega. Las transferencias deben ser validadas antes de despachar el pedido.'),
-
-            _seccion('7. DEVOLUCIONES Y REEMBOLSOS',
-                'Dada la naturaleza de los productos (alimentos y productos agricolas), las devoluciones solo se aceptan en los siguientes casos:\n\n'
-                    '  - Producto con defecto de fabricacion o dano en transporte\n'
-                    '  - Producto diferente al solicitado\n'
-                    '  - Producto vencido\n\n'
-                    'Las solicitudes de devolucion deben realizarse dentro de las 24 horas posteriores a la entrega, presentando el numero de pedido y evidencia fotografica.'),
-
-            _seccion('8. USO ACEPTABLE',
-                'El Usuario se compromete a:\n\n'
-                    '  - No usar la Aplicacion para fines ilegales o no autorizados\n'
-                    '  - No intentar acceder a areas restringidas del sistema\n'
-                    '  - No interferir con el funcionamiento de la Aplicacion\n'
-                    '  - No multiplicar cuentas ni falsificar informacion\n'
-                    '  - No realizar pedidos falsos o especulativos'),
-
-            _seccion('9. PRIVACIDAD Y PROTECCION DE DATOS',
-                'La Cooperativa recopila y almacena la siguiente informacion del Usuario:\n\n'
-                    '  - Datos personales (nombre, cedula, telefono, direccion)\n'
-                    '  - Datos de ubicacion (para delivery)\n'
-                    '  - Historial de pedidos\n'
-                    '  - Informacion del dispositivo (para notificaciones)\n\n'
-                    'Esta informacion es utilizada exclusivamente para:\n'
-                    '  - Procesar y entregar pedidos\n'
-                    '  - Enviar notificaciones sobre el estado del pedido\n'
-                    '  - Mejorar el servicio\n'
-                    '  - Cumplir con obligaciones legales\n\n'
-                    'La Cooperativa NO comparte datos personales con terceros para fines comerciales. El Usuario puede solicitar la eliminacion de sus datos enviando un correo a soporte.'),
-
-            _seccion('10. NOTIFICACIONES',
-                'La Aplicacion puede enviar notificaciones push sobre:\n\n'
-                    '  - Estado del pedido (recibido, armando, listo, en camino, entregado)\n'
-                    '  - Promociones y ofertas especiales\n'
-                    '  - Actualizaciones de precios\n'
-                    '  - Avisos importantes del servicio\n\n'
-                    'El Usuario puede desactivar las notificaciones desde la configuracion de su dispositivo.'),
-
-            _seccion('11. LIMITACION DE RESPONSABILIDAD',
-                'La Cooperativa no sera responsable por:\n\n'
-                    '  - Interrupciones del servicio por mantenimiento o fallas tecnicas\n'
-                    '  - Danos indirectos derivados del uso de la Aplicacion\n'
-                    '  - Errores en la informacion de productos (precio, imagen, descripcion)\n'
-                    '  - Retrasos en la entrega por causas de fuerza mayor'),
-
-            _seccion('12. MODIFICACIONES',
-                'La Cooperativa se reserva el derecho de modificar estos Terminos y Condiciones en cualquier momento. Las modificaciones seran efectivas desde su publicacion en la Aplicacion. El uso continuado de la Aplicacion despues de las modificaciones constituye la aceptacion de los nuevos terminos.'),
-
-            _seccion('13. LEY APLICABLE',
-                'Estos Terminos y Condiciones se rigen por las leyes de la Republica Bolivariana de Venezuela. Cualquier controversia sera sometida a los tribunales competentes de la jurisdiccion correspondiente.'),
-
-            _seccion('14. CONTACTO',
-                'Para consultas, reclamaciones o solicitudes relacionadas con estos Terminos y Condiciones, puede comunicarse con nosotros a traves de:\n\n'
-                    '  - WhatsApp: Linea de soporte de la Cooperativa\n'
-                    '  - Correo electronico: soporte@mibojo.com\n'
-                    '  - Presenciales: En las instalaciones de la Cooperativa'),
-
-            const SizedBox(height: 32),
-            Center(
-              child: Text(
-                'Cooperativa de Productores Bojo\nRIF: J-XXXXXXXX-X',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.dmSans(
-                  color: inkSoft,
-                  fontSize: 11,
-                  height: 1.5,
+                const SizedBox(height: 6),
+                Center(
+                  child: Text(
+                    'Información clara para comprar y recibir tus pedidos.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.dmSans(color: inkSoft, fontSize: 12),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 28),
+                for (final seccion in _secciones)
+                  _seccion(seccion.$1, seccion.$2),
+                if (mostrarAccionAceptar) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: green,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(context, true),
+                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      label: Text(
+                        'HE LEÍDO Y ACEPTO LOS TÉRMINOS',
+                        style: GoogleFonts.dmSans(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 32),
+                Center(
+                  child: Text(
+                    'Asociación Civil Agro Servicios Unión de Productores Bojo\nRIF: J-30329479-0',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.dmSans(
+                      color: inkSoft,
+                      fontSize: 11,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+              ],
             ),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _seccion(String titulo, String contenido) {
-    const Color ink = Color(0xFF0F172A);
-    const Color inkSoft = Color(0xFF64748B);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            titulo,
-            style: GoogleFonts.dmSans(
-              color: ink,
-              fontWeight: FontWeight.w800,
-              fontSize: 13,
-            ),
+  Widget _seccion(String titulo, String contenido) => Padding(
+    padding: const EdgeInsets.only(bottom: 22),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          titulo,
+          style: GoogleFonts.dmSans(
+            color: const Color(0xFF0F172A),
+            fontWeight: FontWeight.w800,
+            fontSize: 14,
           ),
-          const SizedBox(height: 8),
-          Text(
-            contenido,
-            style: GoogleFonts.dmSans(
-              color: inkSoft,
-              fontSize: 13,
-              height: 1.6,
-            ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          contenido,
+          style: GoogleFonts.dmSans(
+            color: const Color(0xFF64748B),
+            fontSize: 13,
+            height: 1.65,
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  );
 }

@@ -27,6 +27,10 @@ class Pedido {
   List<ItemPedido> items;
   double subtotalBs;
   double deliveryCostoUsd;
+  double costoFleteBaseUsd;
+  int totalBultos;
+  int bultosGratis;
+  double cargoBultosUsd;
   double totalBs;
   double totalUsd;
   double totalFinalBs;
@@ -44,6 +48,7 @@ class Pedido {
   String? titularCedula;
 
   List<Faltante> faltantes;
+  Map<String, dynamic> respuestasIncidencias;
   double totalReembolso;
   EstadoReembolso estadoReembolso;
 
@@ -80,6 +85,10 @@ class Pedido {
     List<ItemPedido>? items,
     this.subtotalBs = 0,
     this.deliveryCostoUsd = 0,
+    this.costoFleteBaseUsd = 0,
+    this.totalBultos = 0,
+    this.bultosGratis = 0,
+    this.cargoBultosUsd = 0,
     this.totalBs = 0,
     this.totalUsd = 0,
     this.totalFinalBs = 0,
@@ -95,6 +104,7 @@ class Pedido {
     this.referenciaPago,
     this.titularCedula,
     List<Faltante>? faltantes,
+    Map<String, dynamic>? respuestasIncidencias,
     this.totalReembolso = 0,
     this.estadoReembolso = EstadoReembolso.ninguno,
     this.facturaNumero,
@@ -105,18 +115,28 @@ class Pedido {
     this.repartidorId,
     this.repartidorNombre,
     List<HistorialEstado>? historial,
-  })  : fechaCreacion = fechaCreacion ?? DateTime.now(),
-        fechaActualizacion = fechaActualizacion ?? DateTime.now(),
-        items = items ?? [],
-        faltantes = faltantes ?? [],
-        historial = historial ?? [];
+  }) : fechaCreacion = fechaCreacion ?? DateTime.now(),
+       fechaActualizacion = fechaActualizacion ?? DateTime.now(),
+       items = items ?? [],
+       faltantes = faltantes ?? [],
+       respuestasIncidencias = respuestasIncidencias ?? {},
+       historial = historial ?? [];
 
   int get productosSolicitados => items.length;
-  int get productosPreparados => items.where((i) => i.estado == 'preparado').length;
-  int get productosFaltantes => items.where((i) => i.estado == 'faltante').length;
+  int get productosPreparados =>
+      items.where((i) => i.estado == 'preparado').length;
+  int get productosFaltantes =>
+      items.where((i) => i.estado == 'faltante').length;
   bool get todosPreparados => items.every((i) => i.estado != 'pendiente');
   bool get tieneFaltantes => faltantes.isNotEmpty;
   bool get esDelivery => tipo == TipoPedido.delivery;
+  String get nombreMetodoPago => switch (metodoPago) {
+    'transferencia' => 'Transferencia / Pago Móvil',
+    'efectivo' => 'Efectivo',
+    'punto' => 'Punto al retirar en sede',
+    'cashea' => 'Cashea',
+    _ => 'No especificado',
+  };
 
   String get nombreEstado => PedidoEstados.nombres[estado] ?? estado.toString();
   String get iconoEstado => PedidoEstados.iconos[estado] ?? '⚪';
@@ -144,6 +164,10 @@ class Pedido {
       'items': items.map((i) => i.toMap()).toList(),
       'subtotal_bs': subtotalBs,
       'delivery_costo_usd': deliveryCostoUsd,
+      'costo_flete_base_usd': costoFleteBaseUsd,
+      'total_bultos': totalBultos,
+      'bultos_gratis': bultosGratis,
+      'cargo_bultos_usd': cargoBultosUsd,
       'total_bs': totalBs,
       'total_usd': totalUsd,
       'total_final_bs': totalFinalBs,
@@ -159,6 +183,7 @@ class Pedido {
       'referencia_pago': referenciaPago,
       'titular_cedula': titularCedula,
       'faltantes': faltantes.map((f) => f.toMap()).toList(),
+      'respuestas_incidencias': respuestasIncidencias,
       'total_reembolso': totalReembolso,
       'estado_reembolso': estadoReembolso.name,
       'factura_numero': facturaNumero,
@@ -203,12 +228,17 @@ class Pedido {
       socioId: map['socio_id'] ?? '',
       socioNombre: map['socio_nombre'] ?? '',
       sede: map['sede'] ?? 'Sanare',
-      items: (map['items'] as List<dynamic>?)
+      items:
+          (map['items'] as List<dynamic>?)
               ?.map((i) => ItemPedido.fromMap(i as Map<String, dynamic>))
               .toList() ??
           [],
       subtotalBs: (map['subtotal_bs'] ?? 0).toDouble(),
       deliveryCostoUsd: (map['delivery_costo_usd'] ?? 0).toDouble(),
+      costoFleteBaseUsd: (map['costo_flete_base_usd'] ?? 0).toDouble(),
+      totalBultos: ((map['total_bultos'] as num?) ?? 0).toInt(),
+      bultosGratis: ((map['bultos_gratis'] as num?) ?? 0).toInt(),
+      cargoBultosUsd: (map['cargo_bultos_usd'] ?? 0).toDouble(),
       totalBs: (map['total_bs'] ?? 0).toDouble(),
       totalUsd: (map['total_usd'] ?? 0).toDouble(),
       totalFinalBs: (map['total_final_bs'] ?? 0).toDouble(),
@@ -223,10 +253,14 @@ class Pedido {
       bancoDestino: map['banco_destino'],
       referenciaPago: map['referencia_pago'],
       titularCedula: map['titular_cedula'],
-      faltantes: (map['faltantes'] as List<dynamic>?)
+      faltantes:
+          (map['faltantes'] as List<dynamic>?)
               ?.map((f) => Faltante.fromMap(f as Map<String, dynamic>))
               .toList() ??
           [],
+      respuestasIncidencias: map['respuestas_incidencias'] is Map
+          ? Map<String, dynamic>.from(map['respuestas_incidencias'] as Map)
+          : {},
       totalReembolso: (map['total_reembolso'] ?? 0).toDouble(),
       estadoReembolso: EstadoReembolso.values.firstWhere(
         (e) => e.name == map['estado_reembolso'],
@@ -238,8 +272,10 @@ class Pedido {
       codigoRetiro: map['codigo_retiro'],
       codigoEntrega: map['codigo_entrega'],
       repartidorId: map['repartidor_id'] ?? map['delivery_asignado_id'],
-      repartidorNombre: map['repartidor_nombre'] ?? map['delivery_asignado_nombre'],
-      historial: (map['historial'] as List<dynamic>?)
+      repartidorNombre:
+          map['repartidor_nombre'] ?? map['delivery_asignado_nombre'],
+      historial:
+          (map['historial'] as List<dynamic>?)
               ?.map((h) => HistorialEstado.fromMap(h as Map<String, dynamic>))
               .toList() ??
           [],
