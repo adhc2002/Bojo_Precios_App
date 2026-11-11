@@ -43,7 +43,6 @@ dependencies:
   http: ^1.6.0
   qr_flutter: ^4.1.0
   image_picker: ^1.2.1
-  share_plus: ^12.0.2
   path_provider: ^2.1.5
   url_launcher: ^6.3.2
   flutter_animate: ^4.5.2
@@ -56,8 +55,6 @@ dependencies:
   package_info_plus: ^9.0.1
   dio: ^5.4.0
   open_filex: ^4.3.2
-  permission_handler: ^11.3.0
-  google_generative_ai: ^0.4.7
   rive: 0.13.1
   geolocator: ^14.0.2
   crypto: ^3.0.7

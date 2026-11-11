@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -391,7 +392,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                       clipBehavior: Clip.hardEdge,
                       child: p.imageUrl.isNotEmpty
                           ? CachedNetworkImage(
-                              imageUrl: p.imageUrl,
+                              imageUrl: urlImagenOptimizada(p.imageUrl),
                               fit: BoxFit.cover,
                             )
                           : Icon(

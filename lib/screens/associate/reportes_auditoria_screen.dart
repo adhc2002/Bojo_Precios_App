@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -545,7 +546,7 @@ class _ReportesAuditoriaScreenState extends State<ReportesAuditoriaScreen> {
                                   item['imagen'] != null &&
                                       item['imagen'].toString().isNotEmpty
                                   ? CachedNetworkImage(
-                                      imageUrl: item['imagen'],
+                                      imageUrl: urlImagenOptimizada(item['imagen']),
                                       width: 50,
                                       height: 50,
                                       fit: BoxFit.cover,
@@ -772,7 +773,7 @@ class _ReportesAuditoriaScreenState extends State<ReportesAuditoriaScreen> {
                 if (item['imagen'] != null &&
                     item['imagen'].toString().isNotEmpty)
                   CachedNetworkImage(
-                    imageUrl: item['imagen'],
+                    imageUrl: urlImagenOptimizada(item['imagen']),
                     height: 60,
                     fit: BoxFit.contain,
                   ),

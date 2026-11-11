@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../helpers/imagen_helper.dart';
 import '../../models/pedido.dart';
 import '../../services/pedido_service.dart';
 import '../../services/session_service.dart';
@@ -357,7 +358,7 @@ class _VerificarPagoScreenState extends State<VerificarPagoScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(14),
                         child: CachedNetworkImage(
-                          imageUrl: p.urlComprobante,
+                          imageUrl: urlImagenOptimizada(p.urlComprobante),
                           width: double.infinity,
                           height: 300,
                           fit: BoxFit.contain,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../../helpers/imagen_helper.dart';
 import '../../../models/producto.dart';
 
 class MarketProductCard extends StatelessWidget {
@@ -109,9 +110,11 @@ class MarketProductCard extends StatelessWidget {
                           children: [
                             Container(color: primary.withValues(alpha: .06)),
                             CachedNetworkImage(
-                              imageUrl: imageUrl.isNotEmpty
-                                  ? imageUrl
-                                  : 'https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=500',
+                              imageUrl: urlImagenOptimizada(
+                                imageUrl.isNotEmpty
+                                    ? imageUrl
+                                    : 'https://images.unsplash.com/photo-1542838132-92c53300491e?q=80&w=500',
+                              ),
                               fit: BoxFit.cover,
                               memCacheWidth: 400,
                               maxWidthDiskCache: 800,

@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../constants/pedido_estados.dart';
+import '../../helpers/imagen_helper.dart';
 import '../../models/item_pedido.dart';
 import '../../models/pedido.dart';
 import '../../models/producto.dart';
@@ -181,7 +182,11 @@ class _PrepararPedidoScreenState extends State<PrepararPedidoScreen> {
                     return ListTile(
                       leading: CircleAvatar(
                         backgroundImage: (option['imagen'] as String).isNotEmpty
-                            ? NetworkImage(option['imagen'] as String)
+                            ? NetworkImage(
+                                urlImagenOptimizada(
+                                  option['imagen'] as String,
+                                ),
+                              )
                             : null,
                         child: (option['imagen'] as String).isEmpty
                             ? const Icon(Icons.inventory_2_outlined)
@@ -402,7 +407,7 @@ class _PrepararPedidoScreenState extends State<PrepararPedidoScreen> {
             clipBehavior: Clip.antiAlias,
             child: item.imagen?.isNotEmpty == true
                 ? Image.network(
-                    item.imagen!,
+                    urlImagenOptimizada(item.imagen!),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => Icon(
                       entry.estado == ItemEstado.preparado

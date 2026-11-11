@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1143,7 +1144,7 @@ class _CarritoScreenState extends State<CarritoScreen> {
               size: 31,
             )
           : CachedNetworkImage(
-              imageUrl: imageUrl,
+              imageUrl: urlImagenOptimizada(imageUrl),
               fit: BoxFit.cover,
               placeholder: (_, __) => Center(
                 child: SizedBox(

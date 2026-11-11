@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:cached_network_image/cached_network_image.dart'; 
+import '../../helpers/imagen_helper.dart';
 
 class ServiciosScreen extends StatelessWidget {
   const ServiciosScreen({super.key});
@@ -34,7 +35,7 @@ class ServiciosScreen extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(15),
                 child: CachedNetworkImage(
-                  imageUrl: imageUrl, 
+                  imageUrl: urlImagenOptimizada(imageUrl), 
                   fit: BoxFit.contain,
                   placeholder: (context, url) => const Center(child: CircularProgressIndicator(color: Colors.white)),
                   errorWidget: (context, url, error) => const Icon(Icons.broken_image, color: Colors.white, size: 50),
@@ -105,7 +106,7 @@ class ServiciosScreen extends StatelessWidget {
                     children: [
                       if (tipo == 'imagen' && imageUrl.isNotEmpty)
                         CachedNetworkImage(
-                          imageUrl: imageUrl,
+                          imageUrl: urlImagenOptimizada(imageUrl),
                           height: 250,
                           width: double.infinity,
                           fit: BoxFit.cover,

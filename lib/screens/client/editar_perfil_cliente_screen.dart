@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -450,7 +451,7 @@ class _EditarPerfilClienteScreenState extends State<EditarPerfilClienteScreen> {
                               : _fotoPerfilUrl.isNotEmpty
                               ? ClipOval(
                                   child: Image.network(
-                                    _fotoPerfilUrl,
+                                    urlImagenOptimizada(_fotoPerfilUrl),
                                     width: 80,
                                     height: 80,
                                     fit: BoxFit.cover,

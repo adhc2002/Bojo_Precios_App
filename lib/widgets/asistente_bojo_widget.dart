@@ -1,6 +1,7 @@
 ﻿import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../helpers/imagen_helper.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:rive/rive.dart' hide RadialGradient, LinearGradient;
@@ -2162,7 +2163,7 @@ class _ChatProductCardState extends State<_ChatProductCard> {
             child: Stack(
               children: [
                 CachedNetworkImage(
-                  imageUrl: p.imageUrl,
+                  imageUrl: urlImagenOptimizada(p.imageUrl),
                   width: 220,
                   height: 100,
                   fit: BoxFit.cover,

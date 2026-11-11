@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -540,7 +541,7 @@ class _PerfilClienteScreenState extends State<PerfilClienteScreen> {
               child: ClipOval(
                 child: _fotoPerfil.isNotEmpty
                     ? Image.network(
-                        _fotoPerfil,
+                        urlImagenOptimizada(_fotoPerfil),
                         width: 70,
                         height: 70,
                         fit: BoxFit.cover,
@@ -842,7 +843,7 @@ class _PerfilClienteScreenState extends State<PerfilClienteScreen> {
                                 color: _green,
                               )
                             : Image.network(
-                                entry.value.imagen,
+                                urlImagenOptimizada(entry.value.imagen),
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, error, stack) => const Icon(
                                   Icons.shopping_basket_outlined,

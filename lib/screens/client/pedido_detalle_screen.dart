@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
@@ -339,7 +340,7 @@ class _PedidoDetalleScreenState extends State<PedidoDetalleScreen>
                     color: const Color(0xFFF1F5F1),
                     child: it.imagen?.isNotEmpty == true
                         ? Image.network(
-                            it.imagen!,
+                            urlImagenOptimizada(it.imagen!),
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => const Icon(
                               Icons.inventory_2_outlined,

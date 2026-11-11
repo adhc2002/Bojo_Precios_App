@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../../../helpers/imagen_helper.dart';
 
 class CarruselTutorialGigante extends StatefulWidget {
   final Color colorPrimario;
@@ -242,7 +243,7 @@ class _CarruselTutorialGiganteState extends State<CarruselTutorialGigante> {
       fit: StackFit.expand,
       children: [
         CachedNetworkImage(
-          imageUrl: imageUrl,
+          imageUrl: urlImagenOptimizada(imageUrl),
           fit: BoxFit.cover,
           placeholder: (context, url) =>
               Container(color: const Color(0xFF1E293B)),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../../helpers/imagen_helper.dart';
 import '../../../models/producto.dart';
 import '../../../widgets/catalogo/market_product_card.dart';
 
@@ -253,7 +254,7 @@ Future<void> mostrarCantidadExactaSheet({
                                         height: 74,
                                         child: p.imageUrl.isNotEmpty
                                             ? CachedNetworkImage(
-                                                imageUrl: p.imageUrl,
+                                                imageUrl: urlImagenOptimizada(p.imageUrl),
                                                 fit: BoxFit.cover,
                                                 placeholder: (_, _) =>
                                                     Container(

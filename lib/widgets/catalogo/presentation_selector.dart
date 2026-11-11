@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../helpers/imagen_helper.dart';
 import '../../models/producto.dart';
 
 Future<Map<String, dynamic>?> seleccionarPresentacion({
@@ -187,7 +188,7 @@ Future<Map<String, dynamic>?> seleccionarPresentacion({
                                                   ),
                                                 )
                                               : CachedNetworkImage(
-                                                  imageUrl: url,
+                                                  imageUrl: urlImagenOptimizada(url),
                                                   fit: BoxFit.cover,
                                                   placeholder: (_, _) =>
                                                       const ColoredBox(

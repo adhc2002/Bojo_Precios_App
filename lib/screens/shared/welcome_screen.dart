@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../helpers/imagen_helper.dart';
 import '../../helpers/platform_detector.dart';
 import '../../helpers/whatsapp_helper.dart';
 
@@ -1057,7 +1058,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       top: Radius.circular(24),
                     ),
                     child: CachedNetworkImage(
-                      imageUrl: data['imageUrl'],
+                      imageUrl: urlImagenOptimizada(data['imageUrl']),
                       fit: BoxFit.cover,
                       height: 170,
                     ),
@@ -1314,7 +1315,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           onTap: () => Navigator.pop(context),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(20),
-            child: CachedNetworkImage(imageUrl: imageUrl, fit: BoxFit.contain),
+            child: CachedNetworkImage(
+              imageUrl: urlImagenOptimizada(imageUrl),
+              fit: BoxFit.contain,
+            ),
           ),
         ),
       ),
@@ -2386,7 +2390,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           children: [
             if (imageUrl.isNotEmpty)
               CachedNetworkImage(
-                imageUrl: imageUrl,
+                imageUrl: urlImagenOptimizada(imageUrl),
                 fit: BoxFit.cover,
                 placeholder: (_, __) =>
                     Container(color: _colorPrimario.withValues(alpha: 0.06)),
@@ -2635,7 +2639,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 color: _colorPrimario.withValues(alpha: 0.04),
                 child: imageUrl.isNotEmpty
                     ? CachedNetworkImage(
-                        imageUrl: imageUrl,
+                        imageUrl: urlImagenOptimizada(imageUrl),
                         fit: BoxFit.cover,
                         placeholder: (_, __) => Center(
                           child: Icon(
@@ -3027,7 +3031,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                           ),
                           child: imageUrl.isNotEmpty
                               ? CachedNetworkImage(
-                                  imageUrl: imageUrl,
+                                  imageUrl: urlImagenOptimizada(imageUrl),
                                   fit: BoxFit.cover,
                                   width: double.infinity,
                                   placeholder: (_, __) => Container(
@@ -3710,7 +3714,7 @@ class _CarteleraBottomSheet extends StatelessWidget {
                             height: 90,
                             child: imageUrl.isNotEmpty
                                 ? CachedNetworkImage(
-                                    imageUrl: imageUrl,
+                                    imageUrl: urlImagenOptimizada(imageUrl),
                                     fit: BoxFit.cover,
                                     placeholder: (_, __) => Container(
                                       color: Colors.grey.shade200,

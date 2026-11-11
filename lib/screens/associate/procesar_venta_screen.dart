@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/pedido.dart';
@@ -450,7 +451,9 @@ class _ProcesarVentaScreenState extends State<ProcesarVentaScreen> {
                       )
                     : ClipRRect(
                         borderRadius: BorderRadius.circular(18),
-                        child: Image.network(_fotoFactura!, fit: BoxFit.cover),
+                        child: Image.network(
+                            urlImagenOptimizada(_fotoFactura!),
+                            fit: BoxFit.cover),
                       ),
               ),
             ),
@@ -566,7 +569,7 @@ class _ProcesarVentaScreenState extends State<ProcesarVentaScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: Image.network(
-                          url,
+                          urlImagenOptimizada(url),
                           height: 120,
                           width: double.infinity,
                           fit: BoxFit.cover,

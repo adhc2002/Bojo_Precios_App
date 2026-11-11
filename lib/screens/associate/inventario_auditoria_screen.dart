@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:app_bojo/screens/shared/scanner_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../helpers/imagen_helper.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -486,7 +487,7 @@ class _InventarioAuditoriaScreenState extends State<InventarioAuditoriaScreen> {
                                   ),
                                   child: imagenUrl.isNotEmpty
                                       ? CachedNetworkImage(
-                                          imageUrl: imagenUrl,
+                                          imageUrl: urlImagenOptimizada(imagenUrl),
                                           fit: BoxFit.cover,
                                         )
                                       : Container(
@@ -1006,7 +1007,7 @@ class _InventarioAuditoriaScreenState extends State<InventarioAuditoriaScreen> {
                                                   ),
                                               child: imagenUrl.isNotEmpty
                                                   ? CachedNetworkImage(
-                                                      imageUrl: imagenUrl,
+                                                      imageUrl: urlImagenOptimizada(imagenUrl),
                                                       fit: BoxFit.cover,
                                                     )
                                                   : Container(
@@ -1121,7 +1122,7 @@ class _InventarioAuditoriaScreenState extends State<InventarioAuditoriaScreen> {
               children: [
                 if (imagenUrl.isNotEmpty)
                   CachedNetworkImage(
-                    imageUrl: imagenUrl,
+                    imageUrl: urlImagenOptimizada(imagenUrl),
                     height: 60,
                     fit: BoxFit.contain,
                   ),
