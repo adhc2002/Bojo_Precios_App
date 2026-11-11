@@ -54,7 +54,8 @@ class SessionService extends ChangeNotifier {
   List<String> get socioFunciones => List.unmodifiable(_socioFunciones);
   bool get deliveryHabilitado => _deliveryHabilitado;
   bool get deliveryDisponible => _deliveryDisponible;
-  bool tieneFuncion(String funcion) => _socioFunciones.contains(funcion.toLowerCase());
+  bool tieneFuncion(String funcion) =>
+      _socioFunciones.contains(funcion.toLowerCase());
 
   String get nombreParaMostrar {
     if (_tipo == TipoUsuario.cliente && _clienteNombre.isNotEmpty) {
@@ -72,33 +73,79 @@ class SessionService extends ChangeNotifier {
     if (_inicializado) return;
     _inicializado = true;
 
+    // Firebase Auth termina de restaurar la sesión persistida antes de aceptar
+    // una sesión de socio guardada localmente.
+    try {
+      await FirebaseAuth.instance.authStateChanges().first;
+    } catch (_) {}
+
     final prefs = await SharedPreferences.getInstance();
 
     // Verificar socio
     final socioId = prefs.getString('asociadoId') ?? '';
     final socioNombre = prefs.getString('asociadoNombre') ?? '';
     if (socioId.isNotEmpty && socioNombre.isNotEmpty) {
-      _tipo = TipoUsuario.socio;
-      _socioId = socioId;
-      _socioNombre = socioNombre;
-      _socioRol = prefs.getString('asociadoRol') ?? '';
-      _socioSede = prefs.getString('asociadoSede') ?? '';
-      _socioFunciones = prefs.getStringList('asociadoFunciones') ?? _legacyFunciones(_socioRol);
-      _deliveryHabilitado = prefs.getBool('asociadoDeliveryHabilitado') ?? _socioFunciones.contains('delivery');
-      _deliveryDisponible = prefs.getBool('asociadoDeliveryDisponible') ?? false;
-      notifyListeners();
-      return;
+      if (FirebaseAuth.instance.currentUser?.uid == socioId) {
+        _tipo = TipoUsuario.socio;
+        _socioId = socioId;
+        _socioNombre = socioNombre;
+        _socioRol = prefs.getString('asociadoRol') ?? '';
+        _socioSede = prefs.getString('asociadoSede') ?? '';
+        _socioFunciones =
+            prefs.getStringList('asociadoFunciones') ??
+            _legacyFunciones(_socioRol);
+        _deliveryHabilitado =
+            prefs.getBool('asociadoDeliveryHabilitado') ??
+            _socioFunciones.contains('delivery');
+        _deliveryDisponible =
+            prefs.getBool('asociadoDeliveryDisponible') ?? false;
+        notifyListeners();
+        return;
+      }
+
+      await Future.wait([
+        prefs.remove('isLoggedIn'),
+        prefs.remove('asociadoId'),
+        prefs.remove('asociadoNombre'),
+        prefs.remove('asociadoRol'),
+        prefs.remove('asociadoSede'),
+        prefs.remove('asociadoFunciones'),
+        prefs.remove('asociadoDeliveryHabilitado'),
+        prefs.remove('asociadoDeliveryDisponible'),
+      ]);
     }
 
     // Verificar cliente
     final clienteCedula = prefs.getString('cliente_cedula') ?? '';
     final clienteNombre = prefs.getString('cliente_nombre') ?? '';
     if (clienteCedula.isNotEmpty) {
-      _tipo = TipoUsuario.cliente;
-      _clienteCedula = clienteCedula;
-      _clienteNombre = clienteNombre;
-      notifyListeners();
-      return;
+      // La sesión local solo sirve si Firebase Auth también tiene sesión:
+      // sin Auth, Firestore rechaza lecturas/escrituras con "permission
+      // denied" (el cliente lo veía como "error de conexión").
+      // Login por contraseña: uid == cédula. Login con Google: uid de Google
+      // vinculado al perfil en clientes_app (cualquier uid autenticado sirve).
+      final authUser = FirebaseAuth.instance.currentUser;
+      if (authUser != null && authUser.uid.isNotEmpty) {
+        _tipo = TipoUsuario.cliente;
+        _clienteCedula = clienteCedula;
+        _clienteNombre = clienteNombre;
+        notifyListeners();
+        return;
+      }
+
+      // Sin sesión Firebase válida: limpiar para forzar un login limpio.
+      await Future.wait([
+        prefs.remove('isLoggedIn'),
+        prefs.remove('cliente_cedula'),
+        prefs.remove('cliente_nombre'),
+        prefs.remove('cliente_celular'),
+        prefs.remove('cliente_direccion'),
+        prefs.remove('cliente_zona'),
+        prefs.remove('cliente_zona_nombre'),
+        prefs.remove('cliente_email'),
+        prefs.remove('cliente_fcm_token'),
+        prefs.remove('cliente_ubicacion'),
+      ]);
     }
 
     // Nadie logueado
@@ -130,11 +177,21 @@ class SessionService extends ChangeNotifier {
     bool deliveryHabilitado = false,
     bool deliveryDisponible = false,
   }) async {
+    if (FirebaseAuth.instance.currentUser?.uid != id) {
+      throw StateError(
+        'El socio debe iniciar una sesión Firebase válida primero.',
+      );
+    }
     final prefs = await SharedPreferences.getInstance();
     final normalized = (funciones == null || funciones.isEmpty)
         ? _legacyFunciones(rol)
-        : funciones.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet().toList();
-    final effectiveDelivery = deliveryHabilitado || normalized.contains('delivery');
+        : funciones
+              .map((e) => e.trim().toLowerCase())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .toList();
+    final effectiveDelivery =
+        deliveryHabilitado || normalized.contains('delivery');
     final effectiveAvailable = effectiveDelivery && deliveryDisponible;
 
     await prefs.setBool('isLoggedIn', true);
@@ -189,6 +246,11 @@ class SessionService extends ChangeNotifier {
 
   // ── Cerrar sesión Socio ─────────────────────────────────────────────────────
   Future<void> logoutSocio() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (e) {
+      debugPrint('SessionService: Firebase socio signOut error: $e');
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('isLoggedIn', false);
     await prefs.remove('asociadoNombre');
@@ -286,8 +348,9 @@ class SessionService extends ChangeNotifier {
 
     try {
       debugPrint('[Session] redirect: llamando getRedirectResult()...');
-      final result = await FirebaseAuth.instance.getRedirectResult()
-          .timeout(const Duration(seconds: 10));
+      final result = await FirebaseAuth.instance.getRedirectResult().timeout(
+        const Duration(seconds: 10),
+      );
 
       final user = result.user;
       debugPrint('[Session] redirect: user=${user?.uid}, email=${user?.email}');
@@ -305,12 +368,16 @@ class SessionService extends ChangeNotifier {
           .limit(1)
           .get();
 
-      debugPrint('[Session] redirect: encontrados ${query.docs.length} docs por uid');
+      debugPrint(
+        '[Session] redirect: encontrados ${query.docs.length} docs por uid',
+      );
       if (query.docs.isNotEmpty) {
         final data = query.docs.first.data();
         final cedula = query.docs.first.id;
         await loginCliente(cedula: cedula, data: data);
-        debugPrint('[Session] redirect: SESIÓN ESTABLECIDA para cedula=$cedula');
+        debugPrint(
+          '[Session] redirect: SESIÓN ESTABLECIDA para cedula=$cedula',
+        );
         if (!redirectCompletado.isCompleted) redirectCompletado.complete(true);
         return true;
       }
@@ -324,7 +391,9 @@ class SessionService extends ChangeNotifier {
             .limit(1)
             .get();
 
-        debugPrint('[Session] redirect: encontrados ${byEmail.docs.length} docs por email');
+        debugPrint(
+          '[Session] redirect: encontrados ${byEmail.docs.length} docs por email',
+        );
         if (byEmail.docs.isNotEmpty) {
           final data = byEmail.docs.first.data();
           final cedula = byEmail.docs.first.id;
@@ -335,8 +404,11 @@ class SessionService extends ChangeNotifier {
                 .update({'uid': user.uid});
           }
           await loginCliente(cedula: cedula, data: data);
-          debugPrint('[Session] redirect: SESIÓN ESTABLECIDA (email) para cedula=$cedula');
-          if (!redirectCompletado.isCompleted) redirectCompletado.complete(true);
+          debugPrint(
+            '[Session] redirect: SESIÓN ESTABLECIDA (email) para cedula=$cedula',
+          );
+          if (!redirectCompletado.isCompleted)
+            redirectCompletado.complete(true);
           return true;
         }
       }
@@ -355,5 +427,4 @@ class SessionService extends ChangeNotifier {
       return false;
     }
   }
-
 }

@@ -1,13 +1,17 @@
-import 'dart:convert';
-import 'package:crypto/crypto.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart' as google_plugin;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../helpers/password_helper.dart';
+import '../../helpers/cliente_validation.dart';
+import '../../helpers/whatsapp_helper.dart';
 import '../../services/session_service.dart';
 import 'registro_cliente_screen.dart';
 
@@ -46,7 +50,35 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
         });
         return;
       }
-      _verificarPendingGoogle();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _reanudarSesionGoogle();
+      });
+    }
+  }
+
+  /// Web: reanuda la sesión Google pendiente.
+  /// 1) Si quedó un registro "pending" (usuario nuevo tras redirect), lo procesa.
+  /// 2) Si Firebase Auth ya tiene un usuario con Google (p. ej. sesión iniciada
+  ///    en la PC o retorno de redirect), completa el login sin pedir nada más.
+  Future<void> _reanudarSesionGoogle() async {
+    final prefs = await SharedPreferences.getInstance();
+    final pendingUid = prefs.getString('google_pending_uid');
+    if (pendingUid != null && pendingUid.isNotEmpty) {
+      await _verificarPendingGoogle();
+      return;
+    }
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final esGoogle = user.providerData.any(
+        (p) => p.providerId == 'google.com',
+      );
+      if (!esGoogle) return;
+      debugPrint('[Google] Reanudando sesión de Firebase: ${user.email}');
+      await _procesarUsuarioGoogle(user);
+    } catch (e) {
+      debugPrint('[Google] Error reanudando sesión: $e');
     }
   }
 
@@ -68,7 +100,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
   }
 
   Future<void> _procesarPendingGoogle(
-      String uid, String email, String nombre) async {
+    String uid,
+    String email,
+    String nombre,
+  ) async {
     try {
       final query = await FirebaseFirestore.instance
           .collection('clientes_app')
@@ -183,55 +218,69 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
   // LOGIN
   // ===========================================================================
   Future<void> _iniciarSesion() async {
-    final cedula = _cedulaCtrl.text.trim();
+    final identificador = _cedulaCtrl.text.trim();
     final pass = _passCtrl.text.trim();
 
-    if (cedula.isEmpty || pass.isEmpty) {
-      _snack('Ingresa tu cédula y contraseña', _red);
+    if (identificador.isEmpty || pass.isEmpty) {
+      _snack('Ingresa tu usuario o cédula y contraseña', _red);
       return;
     }
 
     setState(() => _cargando = true);
 
     try {
-      final bytes = utf8.encode(pass);
-      final hash = sha256.convert(bytes).toString();
-
-      final doc = await FirebaseFirestore.instance
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        'iniciarSesionCliente',
+      );
+      final result = await callable
+          .call({
+            'identificador': ClienteValidation.normalizarUsuario(identificador),
+            'contrasena_hash': hashPassword(pass),
+          })
+          .timeout(const Duration(seconds: 25));
+      final token = result.data['token']?.toString() ?? '';
+      final cedula = result.data['cedula']?.toString() ?? '';
+      if (token.isEmpty || cedula.isEmpty) {
+        throw StateError('No se pudo validar la cuenta.');
+      }
+      await FirebaseAuth.instance
+          .signInWithCustomToken(token)
+          .timeout(const Duration(seconds: 15));
+      final profile = await FirebaseFirestore.instance
           .collection('clientes_app')
           .doc(cedula)
-          .get();
-
-      if (!doc.exists || doc.data() == null) {
-        if (!mounted) return;
-        setState(() => _cargando = false);
-        _snack('No existe una cuenta con esta cédula', _red);
-        return;
+          .get()
+          .timeout(const Duration(seconds: 15));
+      if (!profile.exists || profile.data() == null) {
+        throw StateError('No se encontró el perfil de cliente.');
       }
-
-      final data = doc.data()!;
-      final hashGuardado = data['contrasena_hash'] ?? '';
-
-      if (hashGuardado != hash) {
-        if (!mounted) return;
-        setState(() => _cargando = false);
-        _snack('Contraseña incorrecta', _red);
-        return;
-      }
-
-      await _guardarSesion(cedula, data);
+      await _guardarSesion(cedula, profile.data()!);
 
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _cargando = false);
-      _snack('Error de conexión. Intenta de nuevo.', _red);
+      final message = switch (e) {
+        FirebaseFunctionsException(code: 'unauthenticated') =>
+          'Usuario o contraseña incorrectos.',
+        FirebaseFunctionsException(code: 'invalid-argument') =>
+          'Revisa el usuario o la contraseña e intenta de nuevo.',
+        FirebaseFunctionsException(code: 'internal') =>
+          'El servidor no pudo completar el acceso. Intenta de nuevo en unos segundos.',
+        FirebaseFunctionsException(
+          code: 'unavailable' || 'deadline-exceeded',
+        ) ||
+        TimeoutException() =>
+          'La conexión tardó demasiado. Revisa internet e intenta de nuevo.',
+        _ => 'No se pudo iniciar sesión. Intenta de nuevo.',
+      };
+      _snack(message, _red);
       debugPrint('Login error: $e');
+    } finally {
+      if (mounted) setState(() => _cargando = false);
     }
   }
 
-  Future<void> _guardarSesion(
-      String cedula, Map<String, dynamic> data) async {
+  Future<void> _guardarSesion(String cedula, Map<String, dynamic> data) async {
     await SessionService().loginCliente(cedula: cedula, data: data);
   }
 
@@ -247,7 +296,9 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
         setState(() => _estadoGoogle = 'procesando');
         final googleProvider = GoogleAuthProvider();
         try {
-          final result = await FirebaseAuth.instance.signInWithPopup(googleProvider);
+          final result = await FirebaseAuth.instance.signInWithPopup(
+            googleProvider,
+          );
           if (result.user != null) {
             await _procesarUsuarioGoogle(result.user!);
             return;
@@ -264,19 +315,21 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
         final google_plugin.GoogleSignIn googleSignIn =
             google_plugin.GoogleSignIn.instance;
         await googleSignIn.initialize();
-        final google_plugin.GoogleSignInAccount googleUser =
-            await googleSignIn.authenticate();
+        final google_plugin.GoogleSignInAccount googleUser = await googleSignIn
+            .authenticate();
         final scopes = ['email', 'profile'];
-        final clientAuth =
-            await googleUser.authorizationClient.authorizeScopes(scopes);
+        final clientAuth = await googleUser.authorizationClient.authorizeScopes(
+          scopes,
+        );
         final googleAuth = googleUser.authentication;
         final OAuthCredential credential = GoogleAuthProvider.credential(
           idToken: googleAuth.idToken,
           accessToken: clientAuth.accessToken,
         );
         setState(() => _estadoGoogle = 'procesando');
-        final result =
-            await FirebaseAuth.instance.signInWithCredential(credential);
+        final result = await FirebaseAuth.instance.signInWithCredential(
+          credential,
+        );
         if (result.user != null) {
           await _procesarUsuarioGoogle(result.user!);
           return;
@@ -337,21 +390,34 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
       return;
     }
 
-    // Buscar por email
-    final byEmail = await FirebaseFirestore.instance
-        .collection('clientes_app')
-        .where('email', isEqualTo: user.email)
-        .limit(1)
-        .get();
+    // Buscar por email. Esta consulta puede ser rechazada por las reglas de
+    // Firestore (no se puede demostrar la propiedad de un filtro por email),
+    // así que no abortamos el login: seguimos al paso de pedir la cédula.
+    var byEmailDocs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+    try {
+      final byEmail = await FirebaseFirestore.instance
+          .collection('clientes_app')
+          .where('email', isEqualTo: user.email)
+          .limit(1)
+          .get();
+      byEmailDocs = byEmail.docs;
+    } on FirebaseException catch (e) {
+      debugPrint('[Google] Búsqueda por email no permitida (${e.code}), '
+          'se continúa con verificación por cédula.');
+    }
 
-    if (byEmail.docs.isNotEmpty) {
-      final data = byEmail.docs.first.data();
-      final cedula = byEmail.docs.first.id;
+    if (byEmailDocs.isNotEmpty) {
+      final data = byEmailDocs.first.data();
+      final cedula = byEmailDocs.first.id;
       if ((data['uid'] ?? '').isEmpty) {
-        await FirebaseFirestore.instance
-            .collection('clientes_app')
-            .doc(cedula)
-            .update({'uid': user.uid});
+        try {
+          await FirebaseFirestore.instance
+              .collection('clientes_app')
+              .doc(cedula)
+              .update({'uid': user.uid});
+        } on FirebaseException catch (e) {
+          debugPrint('[Google] No se pudo vincular uid al perfil: ${e.code}');
+        }
       }
       await _guardarSesion(cedula, data);
       if (mounted) Navigator.pop(context, true);
@@ -419,6 +485,48 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
   // ===========================================================================
   // RECUPERAR CONTRASEÑA (con verificación SMS)
   // ===========================================================================
+  Future<void> _recuperarPorWhatsApp(String cedula) async {
+    if (cedula.isEmpty) {
+      _snack('Ingresa tu cédula primero', _red);
+      return;
+    }
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('configuracion_app')
+          .doc('principal')
+          .get();
+      String numero = '';
+      if (doc.exists && doc.data() != null) {
+        final canales = doc.data()!['numeros_whatsapp'] as List<dynamic>?;
+        if (canales != null && canales.isNotEmpty) {
+          numero = canales.first['numero']?.toString() ?? '';
+        }
+      }
+      if (numero.isEmpty) {
+        _snack('No hay WhatsApp de soporte configurado', _red);
+        return;
+      }
+      final numeroWa = normalizarTelefonoWhatsApp(numero);
+      if (numeroWa.isEmpty) {
+        _snack('Número de WhatsApp inválido', _red);
+        return;
+      }
+      final mensaje = Uri.encodeComponent(
+        'Hola, olvidé mi contraseña y necesito recuperar mi cuenta.\n'
+        'Mi cédula es: *$cedula*',
+      );
+      final uri = Uri.parse('https://wa.me/$numeroWa?text=$mensaje');
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        _snack('No se pudo abrir WhatsApp', _red);
+      }
+    } catch (e) {
+      debugPrint('Error recuperación WhatsApp: $e');
+      _snack('Error al abrir WhatsApp', _red);
+    }
+  }
+
   void _mostrarDialogoRecuperar() {
     final cedulaCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
@@ -441,7 +549,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('Error al enviar código: ${e.message}', style: GoogleFonts.dmSans()),
+                  content: Text(
+                    'Error al enviar código: ${e.message}',
+                    style: GoogleFonts.dmSans(),
+                  ),
                   backgroundColor: _red,
                 ),
               );
@@ -464,8 +575,9 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) => Dialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
           backgroundColor: _card,
           child: Container(
             padding: const EdgeInsets.all(28),
@@ -481,8 +593,11 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                       color: _orange.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child:
-                        Icon(Icons.lock_reset_rounded, color: _orange, size: 26),
+                    child: Icon(
+                      Icons.lock_reset_rounded,
+                      color: _orange,
+                      size: 26,
+                    ),
                   ),
                   const SizedBox(height: 16),
 
@@ -501,7 +616,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                       'Ingresa tu cédula para verificar\ntu identidad',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.dmSans(
-                          color: _inkSoft, fontSize: 12, height: 1.4),
+                        color: _inkSoft,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
                     ),
                     const SizedBox(height: 20),
                     _dialogField(
@@ -522,11 +640,14 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('CANCELAR',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: _inkSoft)),
+                              child: Text(
+                                'CANCELAR',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: _inkSoft,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -538,9 +659,12 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                               if (cedula.isEmpty) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Ingresa tu cédula',
-                                          style: GoogleFonts.dmSans()),
-                                      backgroundColor: _red),
+                                    content: Text(
+                                      'Ingresa tu cédula',
+                                      style: GoogleFonts.dmSans(),
+                                    ),
+                                    backgroundColor: _red,
+                                  ),
                                 );
                                 return;
                               }
@@ -555,24 +679,30 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                   if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                        content: Text(
-                                            'No existe cuenta con esta cédula',
-                                            style: GoogleFonts.dmSans()),
-                                        backgroundColor: _red),
+                                      content: Text(
+                                        'No existe cuenta con esta cédula',
+                                        style: GoogleFonts.dmSans(),
+                                      ),
+                                      backgroundColor: _red,
+                                    ),
                                   );
                                   return;
                                 }
 
                                 final data = doc.data()!;
-                                final tel = data['telefono']?.toString() ?? '';
+                                final tel =
+                                    (data['celular'] ?? data['telefono'] ?? '')
+                                        .toString();
                                 if (tel.isEmpty) {
                                   if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                        content: Text(
-                                            'No hay teléfono registrado. Contacta soporte.',
-                                            style: GoogleFonts.dmSans()),
-                                        backgroundColor: _red),
+                                      content: Text(
+                                        'No hay teléfono registrado. Contacta soporte.',
+                                        style: GoogleFonts.dmSans(),
+                                      ),
+                                      backgroundColor: _red,
+                                    ),
                                   );
                                   return;
                                 }
@@ -597,15 +727,56 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('VERIFICAR',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: Colors.white)),
+                              child: Text(
+                                'VERIFICAR',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () =>
+                          _recuperarPorWhatsApp(cedulaCtrl.text.trim()),
+                      child: Container(
+                        width: double.infinity,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF25D366).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(
+                              0xFF25D366,
+                            ).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.chat_rounded,
+                              color: const Color(0xFF128C7E),
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'RECUPERAR POR WHATSAPP',
+                              style: GoogleFonts.dmSans(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                                color: const Color(0xFF128C7E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
 
@@ -624,7 +795,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                       'Enviamos un código de 6 dígitos a\n$telefonoMasked',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.dmSans(
-                          color: _inkSoft, fontSize: 12, height: 1.4),
+                        color: _inkSoft,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
                     ),
                     const SizedBox(height: 20),
                     _dialogField(
@@ -660,11 +834,14 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('CANCELAR',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: _inkSoft)),
+                              child: Text(
+                                'CANCELAR',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: _inkSoft,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -676,9 +853,12 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                               if (code.length != 6) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Ingresa el código de 6 dígitos',
-                                          style: GoogleFonts.dmSans()),
-                                      backgroundColor: _red),
+                                    content: Text(
+                                      'Ingresa el código de 6 dígitos',
+                                      style: GoogleFonts.dmSans(),
+                                    ),
+                                    backgroundColor: _red,
+                                  ),
                                 );
                                 return;
                               }
@@ -696,9 +876,12 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Código incorrecto',
-                                          style: GoogleFonts.dmSans()),
-                                      backgroundColor: _red),
+                                    content: Text(
+                                      'Código incorrecto',
+                                      style: GoogleFonts.dmSans(),
+                                    ),
+                                    backgroundColor: _red,
+                                  ),
                                 );
                               }
                             },
@@ -709,11 +892,14 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('VALIDAR',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: Colors.white)),
+                              child: Text(
+                                'VALIDAR',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -736,7 +922,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                       'Ingresa tu nueva contraseña',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.dmSans(
-                          color: _inkSoft, fontSize: 12, height: 1.4),
+                        color: _inkSoft,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
                     ),
                     const SizedBox(height: 20),
                     _dialogField(
@@ -751,8 +940,9 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                       ctrl: confirmPassCtrl,
                       hint: 'Confirmar contraseña',
                       obscure: ocultarConfirm,
-                      onToggle: () =>
-                          setDialogState(() => ocultarConfirm = !ocultarConfirm),
+                      onToggle: () => setDialogState(
+                        () => ocultarConfirm = !ocultarConfirm,
+                      ),
                     ),
                     const SizedBox(height: 18),
                     Row(
@@ -767,11 +957,14 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('CANCELAR',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: _inkSoft)),
+                              child: Text(
+                                'CANCELAR',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: _inkSoft,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -785,26 +978,31 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                               if (newPass.length < 6) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Mínimo 6 caracteres',
-                                          style: GoogleFonts.dmSans()),
-                                      backgroundColor: _red),
+                                    content: Text(
+                                      'Mínimo 6 caracteres',
+                                      style: GoogleFonts.dmSans(),
+                                    ),
+                                    backgroundColor: _red,
+                                  ),
                                 );
                                 return;
                               }
                               if (newPass != confirmPass) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                      content: Text('Las contraseñas no coinciden',
-                                          style: GoogleFonts.dmSans()),
-                                      backgroundColor: _red),
+                                    content: Text(
+                                      'Las contraseñas no coinciden',
+                                      style: GoogleFonts.dmSans(),
+                                    ),
+                                    backgroundColor: _red,
+                                  ),
                                 );
                                 return;
                               }
 
                               try {
                                 final cedula = cedulaCtrl.text.trim();
-                                final bytes = utf8.encode(newPass);
-                                final hash = sha256.convert(bytes).toString();
+                                final hash = hashPassword(newPass);
 
                                 await FirebaseFirestore.instance
                                     .collection('clientes_app')
@@ -815,10 +1013,12 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                   Navigator.pop(ctx);
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                        content: Text(
-                                            'Contraseña actualizada. Ya puedes iniciar sesión.',
-                                            style: GoogleFonts.dmSans()),
-                                        backgroundColor: _green),
+                                      content: Text(
+                                        'Contraseña actualizada. Ya puedes iniciar sesión.',
+                                        style: GoogleFonts.dmSans(),
+                                      ),
+                                      backgroundColor: _green,
+                                    ),
                                   );
                                 }
                               } catch (e) {
@@ -832,11 +1032,14 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               alignment: Alignment.center,
-                              child: Text('RESTABLECER',
-                                  style: GoogleFonts.dmSans(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: Colors.white)),
+                              child: Text(
+                                'RESTABLECER',
+                                style: GoogleFonts.dmSans(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -876,7 +1079,9 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
         suffixIcon: onToggle != null
             ? IconButton(
                 icon: Icon(
-                  obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                  obscure
+                      ? Icons.visibility_off_rounded
+                      : Icons.visibility_rounded,
                   color: _inkSoft,
                   size: 20,
                 ),
@@ -890,7 +1095,10 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
   void _snack(String msg, Color color) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg, style: GoogleFonts.dmSans(fontWeight: FontWeight.bold)),
+        content: Text(
+          msg,
+          style: GoogleFonts.dmSans(fontWeight: FontWeight.bold),
+        ),
         backgroundColor: color,
       ),
     );
@@ -1101,239 +1309,288 @@ class _LoginClienteScreenState extends State<LoginClienteScreen> {
       color: _bg,
       child: Center(
         child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  onTap: () {
-                    if (widget.onBack != null) {
-                      widget.onBack!();
-                    } else {
-                      Navigator.pop(context);
-                    }
-                  },
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: _card,
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(Icons.arrow_back_ios_new_rounded,
-                            color: _ink, size: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: GestureDetector(
+                    onTap: () {
+                      if (widget.onBack != null) {
+                        widget.onBack!();
+                      } else {
+                        Navigator.pop(context);
+                      }
+                    },
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: _card,
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: _ink,
+                        size: 18,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                ),
+                const SizedBox(height: 20),
 
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: _green.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Icon(Icons.eco_rounded, color: _green, size: 32),
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: _green.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Bienvenido a',
-                    style: GoogleFonts.dmSans(
-                      color: _inkSoft,
-                      fontSize: 14,
-                    ),
+                  child: Icon(Icons.eco_rounded, color: _green, size: 32),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'Bienvenido a',
+                  style: GoogleFonts.dmSans(color: _inkSoft, fontSize: 14),
+                ),
+                Text(
+                  'Mi Bojo',
+                  style: GoogleFonts.philosopher(
+                    color: _ink,
+                    fontSize: 30,
+                    fontWeight: FontWeight.bold,
                   ),
-                  Text(
-                    'Mi Bojo',
-                    style: GoogleFonts.philosopher(
-                      color: _ink,
-                      fontSize: 30,
-                      fontWeight: FontWeight.bold,
-                    ),
+                ),
+                const SizedBox(height: 36),
+
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: _card,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 36),
-
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: _card,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        _buildField(
-                          ctrl: _cedulaCtrl,
-                          label: 'Cédula de identidad',
-                          icon: Icons.badge_outlined,
-                          keyboard: TextInputType.number,
-                        ),
-                        const SizedBox(height: 14),
-
-                        _buildField(
-                          ctrl: _passCtrl,
-                          label: 'Contraseña',
-                          icon: Icons.lock_outline_rounded,
-                          obscure: _ocultarPass,
-                          suffix: GestureDetector(
-                            onTap: () =>
-                                setState(() => _ocultarPass = !_ocultarPass),
-                            child: Icon(
-                              _ocultarPass
-                                  ? Icons.visibility_off_rounded
-                                  : Icons.visibility_rounded,
-                              color: _inkSoft,
-                              size: 20,
-                            ),
-                          ),
-                        ),
-
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: GestureDetector(
-                            onTap: _mostrarDialogoRecuperar,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                '¿Olvidé mi contraseña?',
-                                style: GoogleFonts.dmSans(
-                                  color: _orange,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 22),
-
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _green,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            onPressed: (_cargando || _estadoGoogle != null)
-                                ? null
-                                : _iniciarSesion,
-                            child: _cargando
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                        color: Colors.white, strokeWidth: 2))
-                                : Text(
-                                    'INICIAR SESIÓN',
-                                    style: GoogleFonts.dmSans(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14),
-                                  ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        Row(
-                          children: [
-                            Expanded(child: Divider(color: Colors.grey.shade300)),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              child: Text('o',
-                                  style: GoogleFonts.dmSans(
-                                      color: _inkSoft, fontSize: 12)),
-                            ),
-                            Expanded(child: Divider(color: Colors.grey.shade300)),
-                          ],
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: _ink,
-                              side: BorderSide(color: Colors.grey.shade300),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            onPressed: (_cargando || _estadoGoogle != null)
-                                ? null
-                                : _iniciarConGoogle,
-                            icon: const Icon(Icons.g_mobiledata_rounded,
-                                size: 24),
-                            label: Text(
-                              'Continuar con Google',
-                              style: GoogleFonts.dmSans(
-                                  fontWeight: FontWeight.w600, fontSize: 13),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Column(
                     children: [
-                      Text('¿No tienes cuenta?',
-                          style: GoogleFonts.dmSans(
-                              color: _inkSoft, fontSize: 13)),
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const RegistroClienteScreen()),
-                          );
-                        },
-                        child: Text(
-                          'Crear cuenta',
-                          style: GoogleFonts.dmSans(
-                            color: _green,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13,
+                      _buildField(
+                        ctrl: _cedulaCtrl,
+                        label: 'Usuario o cédula',
+                        icon: Icons.person_search_outlined,
+                      ),
+                      const SizedBox(height: 14),
+
+                      _buildField(
+                        ctrl: _passCtrl,
+                        label: 'Contraseña',
+                        icon: Icons.lock_outline_rounded,
+                        obscure: _ocultarPass,
+                        suffix: GestureDetector(
+                          onTap: () =>
+                              setState(() => _ocultarPass = !_ocultarPass),
+                          child: Icon(
+                            _ocultarPass
+                                ? Icons.visibility_off_rounded
+                                : Icons.visibility_rounded,
+                            color: _inkSoft,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: GestureDetector(
+                          onTap: _mostrarDialogoRecuperar,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              '¿Olvidé mi contraseña?',
+                              style: GoogleFonts.dmSans(
+                                color: _orange,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 22),
+
+                      SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _green,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: (_cargando || _estadoGoogle != null)
+                              ? null
+                              : _iniciarSesion,
+                          child: _cargando
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Text(
+                                  'INICIAR SESIÓN',
+                                  style: GoogleFonts.dmSans(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      Row(
+                        children: [
+                          Expanded(child: Divider(color: Colors.grey.shade300)),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              'o',
+                              style: GoogleFonts.dmSans(
+                                color: _inkSoft,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          Expanded(child: Divider(color: Colors.grey.shade300)),
+                        ],
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _ink,
+                            side: BorderSide(color: Colors.grey.shade300),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: (_cargando || _estadoGoogle != null)
+                              ? null
+                              : _iniciarConGoogle,
+                          icon: const Icon(
+                            Icons.g_mobiledata_rounded,
+                            size: 24,
+                          ),
+                          label: Text(
+                            'Continuar con Google',
+                            style: GoogleFonts.dmSans(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+
+                const SizedBox(height: 24),
+
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _green.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: _green.withValues(alpha: 0.22)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: _green,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.person_add_alt_1_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '¿Primera vez en Mi Bojó?',
+                              style: GoogleFonts.dmSans(
+                                color: _ink,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              'Crea tu cuenta para pedir a domicilio',
+                              style: GoogleFonts.dmSans(
+                                color: _inkSoft,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const RegistroClienteScreen(),
+                          ),
+                        ),
+                        child: Text(
+                          'CREAR',
+                          style: GoogleFonts.dmSans(
+                            color: _green,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
+      ),
     );
 
     if (widget.onBack != null) return content;
