@@ -17,6 +17,12 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="bojo_alertas_urgentes" />
 
+        <!-- Requerida por google_maps_flutter en Android. Sin esta clave el
+             SDK de Maps puede cerrar la app al crear la vista del mapa. -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="AIzaSyBgpkaKCG0qYZgEWPC1JDmEru2O0D_I2rQ" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
