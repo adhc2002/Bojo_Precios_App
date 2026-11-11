@@ -33,9 +33,21 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.activo == true;
     }
 
+    function hasFunction(functionName) {
+      return isActiveSocio()
+        && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.get('funciones', []) is list
+        && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.get('funciones', []).hasAny([functionName]);
+    }
+
+    function puedeAbrirCaja() {
+      return isActiveSocio()
+        && (hasRole('admin') || hasRole('caja') || hasRole('cajero') || hasFunction('caja'));
+    }
+
     // ¿El usuario es admin? (socio con rol 'admin')
     function isAdmin() {
-      return hasRole('admin');
+      return hasRole('admin')
+        && get(/databases/$(database)/documents/asociados/$(request.auth.uid)).data.activo == true;
     }
 
     // ¿Es el socio dueño de la caja?
@@ -43,6 +55,30 @@ service cloud.firestore {
       return isAuth()
         && exists(/databases/$(database)/documents/cajas_abiertas/$(cajaId))
         && get(/databases/$(database)/documents/cajas_abiertas/$(cajaId)).data.socio_id == request.auth.uid;
+    }
+
+    // ¿El usuario en sesión es el dueño del perfil de cliente `{cedula}`?
+    // Cubre el login por contraseña (uid == cédula) y el login con Google
+    // (uid de Google guardado en el campo `uid` del perfil en clientes_app).
+    function esClienteVinculado(cedula) {
+      return isAuth()
+        && (
+          request.auth.uid == cedula
+          || (cedula is string
+            && cedula.matches('^[A-Za-z0-9_-]{1,128}$')
+            && exists(/databases/$(database)/documents/clientes_app/$(cedula))
+            && get(/databases/$(database)/documents/clientes_app/$(cedula)).data.get('uid', '') == request.auth.uid)
+        );
+    }
+
+    function clienteDelPedido() {
+      return esClienteVinculado(resource.data.get('cliente_cedula', ''));
+    }
+
+    function historialClienteAvanza() {
+      let anterior = resource.data.get('historial', []);
+      let nuevo = request.resource.data.get('historial', []);
+      return anterior is list && nuevo is list && nuevo.size() == anterior.size() + 1;
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -54,28 +90,80 @@ service cloud.firestore {
     // Escritura: cliente crea, socio/admin cambia estado
     match /pedidos/{pedidoId} {
       allow read: if isAuth() && (
-        // El cliente que hizo el pedido
-        resource.data.cliente_cedula == request.auth.uid
+        // El cliente que hizo el pedido (login por cédula o por Google)
+        esClienteVinculado(resource.data.get('cliente_cedula', ''))
         // Socio asignado al pedido
         || resource.data.socio_id == request.auth.uid
         // Repartidor asignado
         || resource.data.repartidor_id == request.auth.uid
         // Admin puede ver todo
         || isAdmin()
-        // El socio dueño de la caja que procesa
-        || resource.data.socio_id == request.auth.uid
       );
 
       allow create: if isAuth() && (
-        // El cliente crea su propio pedido
-        request.resource.data.cliente_cedula == request.auth.uid
+        // El cliente crea su propio pedido (login por cédula o por Google)
+        esClienteVinculado(request.resource.data.get('cliente_cedula', ''))
         // Socio crea pedido
         || isActiveSocio()
       );
 
+      // El bloque del cliente se evalúa con UNA sola llamada a
+      // esClienteVinculado() (que hace exists/get sobre clientes_app) para no
+      // exceder el límite de 10 get/exists por petición.
       allow update: if isAuth() && (
+        (clienteDelPedido()
+          && (
+            // El cliente solo puede enviar su respuesta a incidencias; no puede
+            // modificar items, precios, totales ni estados del pedido.
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['respuestas_incidencias', 'fecha_actualizacion'])
+              && request.resource.data.respuestas_incidencias is map
+              && request.resource.data.fecha_actualizacion == request.time)
+            // El cliente puede informar el pago desde la app anterior. La primera
+            // escritura cambia solo estado/historial; la siguiente adjunta los
+            // datos del comprobante. Ninguna permite modificar importes o items.
+            || (resource.data.estado in ['pagoPendiente', 'pagoRechazado']
+              && request.resource.data.estado == 'pagoEnVerificacion'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'historial', 'fecha_actualizacion'])
+              && historialClienteAvanza()
+              && request.resource.data.fecha_actualizacion == request.time)
+            || (resource.data.estado == 'pagoEnVerificacion'
+              && request.resource.data.estado == resource.data.estado
+              && request.resource.data.estado_pago == 'reportado'
+              && request.resource.data.url_comprobante is string
+              && request.resource.data.url_comprobante.size() > 0
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'estado_pago', 'url_comprobante', 'metodo_pago', 'monto_entregado',
+                'moneda_efectivo', 'banco_destino', 'referencia_pago',
+                'titular_cedula', 'fecha_actualizacion'
+              ])
+              && request.resource.data.fecha_actualizacion == request.time)
+            // Cancelación iniciada por el cliente solo en estados previos a caja.
+            || (resource.data.estado in [
+              'borrador', 'enviado', 'pagoPendiente', 'pagoEnVerificacion',
+              'pagoConfirmado', 'preparando', 'preparado', 'listoParaRetiro'
+            ]
+              && request.resource.data.estado == 'cancelado'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'historial', 'fecha_actualizacion'])
+              && historialClienteAvanza()
+              && request.resource.data.fecha_actualizacion == request.time)
+            // Confirmación de recepción y cierre, sin tocar datos económicos.
+            || (resource.data.estado in ['enRuta', 'llegoAlDestino', 'asignadoADelivery', 'listoParaRetiro']
+              && request.resource.data.estado == 'entregado'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'historial', 'fecha_actualizacion'])
+              && historialClienteAvanza()
+              && request.resource.data.fecha_actualizacion == request.time)
+            || (resource.data.estado == 'entregado'
+              && request.resource.data.estado == 'finalizado'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'historial', 'fecha_actualizacion'])
+              && historialClienteAvanza()
+              && request.resource.data.fecha_actualizacion == request.time)
+            // completar fecha_entrega es una escritura separada del servicio viejo.
+            || (resource.data.estado == 'entregado'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fecha_entrega'])
+              && request.resource.data.fecha_entrega == request.time)
+          ))
         // Socio asignado puede cambiar estado
-        resource.data.socio_id == request.auth.uid
+        || resource.data.socio_id == request.auth.uid
         // Repartidor asignado puede cambiar estado
         || resource.data.repartidor_id == request.auth.uid
         // Cualquier socio activo puede verificar pagos y gestionar pedidos
@@ -92,8 +180,10 @@ service cloud.firestore {
     // Escritura: cliente crea/actualiza su perfil, admin puede gestionar
     match /clientes_app/{cedula} {
       allow read: if isAuth() && (
-        // El propio cliente lee su perfil
+        // El propio cliente lee su perfil (login por cédula)
         request.auth.uid == cedula
+        // Login con Google: uid de Google guardado en el perfil
+        || resource.data.get('uid', '') == request.auth.uid
         // Buscar por uid_firebase (para login Google)
         || resource.data.uid_firebase == request.auth.uid
         // Admin puede leer todos
@@ -103,15 +193,23 @@ service cloud.firestore {
       );
 
       allow create: if isAuth() && (
-        // Crear su propio perfil (registro)
+        // Crear su propio perfil (registro con cédula como uid)
         request.auth.uid == cedula
+        // Registro vía Google: el perfil lleva mi uid de Google
+        || request.resource.data.get('uid', '') == request.auth.uid
         // Admin puede crear
         || isAdmin()
       );
 
       allow update: if isAuth() && (
-        // Actualizar su propio perfil
+        // Actualizar su propio perfil (login por cédula)
         request.auth.uid == cedula
+        // Actualizar el perfil vinculado a mi cuenta de Google
+        || resource.data.get('uid', '') == request.auth.uid
+        // Vincular por primera vez mi uid de Google a un perfil sin vincular
+        || (resource.data.get('uid', '') == ''
+          && request.resource.data.get('uid', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid']))
         // Admin puede actualizar cualquier cliente
         || isAdmin()
       );
@@ -119,19 +217,55 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Índice público mínimo para iniciar sesión por nombre de usuario.
+    // No contiene nombre, teléfono, correo, dirección ni contraseña.
+    match /clientes_usuarios/{usuario} {
+      allow read: if (isAuth() && resource.data.cedula == request.auth.uid) || isAdmin();
+      allow create: if isAuth()
+        && request.resource.data.cedula == request.auth.uid
+        && request.resource.data.keys().hasOnly(['cedula', 'usuario', 'creado_en', 'actualizado_en'])
+        && request.resource.data.cedula is string
+        && request.resource.data.usuario == usuario
+        && usuario.size() >= 4 && usuario.size() <= 20
+        && usuario.matches('^[a-z0-9._]+$');
+      allow update: if isAuth()
+        && resource.data.cedula == request.auth.uid
+        && request.resource.data.cedula == request.auth.uid
+        && request.resource.data.usuario == usuario
+        && request.resource.data.keys().hasOnly(['cedula', 'usuario', 'creado_en', 'actualizado_en']);
+      allow delete: if (isAuth() && resource.data.cedula == request.auth.uid) || isAdmin();
+    }
+
     // ── ASOCIADOS (Socios) ───────────────────────────────────────
     // Solo admin puede gestionar. Los socios leen su propio perfil.
     match /asociados/{asociadoId} {
-      allow read: if isAuth() && (
-        // El propio socio lee su perfil
-        request.auth.uid == asociadoId
-        // Cualquier socio autenticado puede leer (para checkout)
-        || isActiveSocio()
-        // Admin lee todo
-        || isAdmin()
-      );
+      allow read: if isOwner(asociadoId) || isAdmin();
 
-      allow write: if isAdmin();
+      allow update: if isAdmin() || (
+        isOwner(asociadoId)
+        && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fcm_token'])
+            && request.resource.data.fcm_token is string)
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivery', 'updated_at'])
+            && resource.data.delivery is map
+            && request.resource.data.delivery is map
+            && request.resource.data.delivery.diff(resource.data.delivery).affectedKeys().hasOnly([
+              'disponible', 'ultimo_estado', 'ultimo_pedido_id'
+            ])
+            && request.resource.data.delivery.disponible is bool
+            && request.resource.data.updated_at == request.time)
+        )
+      );
+      allow create, delete: if isAdmin();
+    }
+
+    // Los PIN hasheados y el contador de intentos solo son accesibles desde
+    // Cloud Functions con Admin SDK; nunca se exponen a clientes autenticados.
+    match /asociado_credenciales/{asociadoId} {
+      allow read, write: if false;
+    }
+    match /intentos_login_socios/{attemptId} {
+      allow read, write: if false;
     }
 
     // ── CAJAS_ABIERTAS ──────────────────────────────────────────
@@ -146,7 +280,7 @@ service cloud.firestore {
         || isAdmin()
       );
 
-      allow create: if isActiveSocio();
+      allow create: if puedeAbrirCaja();
 
       allow update: if isAuth() && (
         // Socio dueño puede cerrar su caja
@@ -159,16 +293,16 @@ service cloud.firestore {
     }
 
     // ── CONFIGURACION ────────────────────────────────────────────
-    // Solo lectura para clientes, escritura solo admin
+    // El catálogo público necesita esta configuración antes del registro.
     match /configuracion/{configId} {
-      allow read: if isAuth();
+      allow read: if configId == 'sistema' || isAuth();
       allow write: if isAdmin();
     }
 
     // ── CONFIGURACION_APP ────────────────────────────────────────
-    // Lectura para todos autenticados, escritura solo admin
+    // Los banners públicos son visibles antes del registro; lo demás requiere sesión.
     match /configuracion_app/{configId} {
-      allow read: if isAuth();
+      allow read: if configId in ['principal', 'banner_emergente'] || isAuth();
       allow write: if isAdmin();
     }
 
@@ -177,9 +311,9 @@ service cloud.firestore {
     // ════════════════════════════════════════════════════════════════
 
     // ── PRODUCTOS ────────────────────────────────────────────────
-    // Lectura: todos autenticados. Escritura: solo admin/socio inventario.
+    // Lectura pública del catálogo. Escritura: solo admin/socio inventario.
     match /productos/{productoId} {
-      allow read: if isAuth();
+      allow read: if true;
       allow create: if isAdmin() || hasRole('inventario');
       allow update: if isAdmin() || hasRole('inventario');
       allow delete: if isAdmin();
@@ -193,7 +327,17 @@ service cloud.firestore {
         || isAdmin()
       );
 
-      allow create: if isActiveSocio() || isAdmin();
+      allow create: if isActiveSocio() || isAdmin()
+        // El cliente avisa a su socio cuando crea un pedido o reporta un
+        // pago: solo notificaciones dirigidas a socios y ligadas a un
+        // pedido que le pertenece.
+        || (isAuth()
+          && request.resource.data.get('usuario_tipo', '') == 'socio'
+          && request.resource.data.get('pedido_id', '') is string
+          && request.resource.data.get('pedido_id', '') != ''
+          && exists(/databases/$(database)/documents/pedidos/$(request.resource.data.get('pedido_id', '')))
+          && get(/databases/$(database)/documents/pedidos/$(request.resource.data.get('pedido_id', ''))).data.get('socio_id', '') == request.resource.data.get('usuario_id', '')
+          && esClienteVinculado(get(/databases/$(database)/documents/pedidos/$(request.resource.data.get('pedido_id', ''))).data.get('cliente_cedula', '')));
 
       allow update: if isAuth() && (
         // Marcar como leída
@@ -216,7 +360,15 @@ service cloud.firestore {
     // ── DELIVERY_ZONAS ───────────────────────────────────────────
     // Lectura: todos. Escritura: solo admin.
     match /delivery_zonas/{zonaId} {
-      allow read: if isAuth();
+      // Zonas de entrega son opciones públicas del formulario de registro.
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Las solicitudes incluyen datos de contacto y solo las revisa el equipo.
+    // La creación se realiza desde la callable de registro con Admin SDK.
+    match /solicitudes_zonas_delivery/{solicitudId} {
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 
@@ -319,6 +471,66 @@ service cloud.firestore {
     }
 
     // ════════════════════════════════════════════════════════════════
+    // MAPA COMUNITARIO: solo contenido publicado visible durante el registro.
+    function puntoMapa(p) {
+      return p is map && p.keys().hasOnly(['lat', 'lng'])
+        && p.lat is number && p.lng is number
+        && p.lat >= -90 && p.lat <= 90 && p.lng >= -180 && p.lng <= 180;
+    }
+    function textoMapa(d) {
+      return d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 100
+        && d.detalle is string && d.detalle.size() <= 500;
+    }
+    match /mapa_elementos/{id} {
+      allow read: if resource.data.estado == 'publicado' || isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['nombre', 'tipo', 'detalle', 'estado', 'color', 'puntos', 'icono_url', 'simbolo', 'tamano_etiqueta', 'actualizado'])
+        && textoMapa(request.resource.data)
+        && request.resource.data.estado in ['borrador', 'publicado']
+        && request.resource.data.tipo in ['lugar', 'referencia', 'negocio', 'edificio', 'calle', 'ruta', 'sector']
+        && request.resource.data.color is int
+        && request.resource.data.icono_url is string && request.resource.data.icono_url.size() <= 1000
+        && request.resource.data.simbolo is string && request.resource.data.simbolo.size() <= 30
+        && request.resource.data.tamano_etiqueta is int && request.resource.data.tamano_etiqueta >= 12 && request.resource.data.tamano_etiqueta <= 26
+        && request.resource.data.puntos is list
+        && request.resource.data.puntos.size() >= 1
+        && request.resource.data.puntos.size() <= 200
+        && puntoMapa(request.resource.data.puntos[0])
+        && (!(request.resource.data.tipo in ['lugar', 'referencia', 'negocio', 'edificio']) || request.resource.data.puntos.size() == 1)
+        && (!(request.resource.data.tipo in ['calle', 'ruta']) || request.resource.data.puntos.size() >= 2)
+        && (request.resource.data.tipo != 'sector' || request.resource.data.puntos.size() >= 3)
+        && request.resource.data.actualizado == request.time;
+      allow delete: if isAdmin();
+    }
+    match /mapa_config/{id} {
+      allow read: if id == 'principal';
+      allow write: if isAdmin() && id == 'principal'
+        && request.resource.data.keys().hasOnly(['lat', 'lng', 'zoom', 'estilo', 'etiquetas', 'etiquetas_google'])
+        && puntoMapa({'lat': request.resource.data.lat, 'lng': request.resource.data.lng})
+        && request.resource.data.zoom is number
+        && request.resource.data.zoom >= 5 && request.resource.data.zoom <= 20
+        && request.resource.data.estilo in ['claro', 'oscuro', 'satelite']
+        && request.resource.data.etiquetas is bool && request.resource.data.etiquetas_google is bool;
+    }
+    match /mapa_sugerencias/{id} {
+      // El registro permite proponer antes de tener una cuenta, pero no leer el buzón.
+      allow create: if request.resource.data.keys().hasOnly(['nombre', 'tipo', 'detalle', 'puntos', 'estado', 'fecha'])
+        && textoMapa(request.resource.data)
+        && request.resource.data.tipo in ['lugar', 'calle']
+        && request.resource.data.estado == 'pendiente'
+        && request.resource.data.fecha == request.time
+        && request.resource.data.puntos is list && request.resource.data.puntos.size() == 1
+        && puntoMapa(request.resource.data.puntos[0]);
+      allow read: if isAdmin();
+      allow update: if isAdmin() && resource.data.estado == 'pendiente'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'elemento_id', 'revisado'])
+        && request.resource.data.revisado == request.time
+        && (request.resource.data.estado == 'rechazada'
+          || (request.resource.data.estado == 'aprobada'
+            && request.resource.data.elemento_id is string
+            && getAfter(/databases/$(database)/documents/mapa_elementos/$(request.resource.data.elemento_id)).data.estado == 'publicado'));
+    }
+
     // CATCH-ALL: Denegar todo lo no especificado
     // ════════════════════════════════════════════════════════════════
     match /{document=**} {
